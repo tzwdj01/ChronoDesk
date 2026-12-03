@@ -1,9 +1,12 @@
 package com.chronodesk.app.data
 
+import com.chronodesk.app.data.model.LongbridgeCapsulePnlMode
 import com.chronodesk.app.data.model.LongbridgeCashItem
 import com.chronodesk.app.data.model.LongbridgeFullSnapshot
+import com.chronodesk.app.data.model.LongbridgeProfitPeriod
 import com.chronodesk.app.data.model.LongbridgeRatePair
 import com.chronodesk.app.data.model.LongbridgeSettings
+import java.time.LocalDate
 import com.chronodesk.app.data.provider.LongbridgeAuthResult
 import com.chronodesk.app.data.provider.LongbridgeDataProvider
 import com.chronodesk.app.data.provider.LongbridgeFetchResult
@@ -314,7 +317,7 @@ class LongbridgeProviderAndPortfolioTest {
         assertEquals("+HK$12.35", snapHkd.copy(todayPl = 12.35).formattedCapsuleTodayPl(masked = false, compact = true))
         assertEquals("HK$****", snapHkd.formattedCapsuleTodayPl(masked = true, compact = true))
         val largeSnap = snapHkd.copy(todayPl = -123_456.0)
-        assertEquals("-HK$123,456.00", largeSnap.formattedCapsuleTodayPl(masked = false, compact = false))
+        assertEquals("-HK$12.3万", largeSnap.formattedCapsuleTodayPl(masked = false, compact = false))
         assertEquals("-HK$12.3万", largeSnap.formattedCapsuleTodayPl(masked = false, compact = true))
 
         // Compact secondary metric formatters
@@ -365,6 +368,266 @@ class LongbridgeProviderAndPortfolioTest {
         assertEquals(82, usTemp.sentiment)
     }
 
+    @Test
+    fun `LongbridgeProfitPeriod resolves 6 time windows, cycle order, and defaults to ALL`() {
+        assertEquals(LongbridgeProfitPeriod.ALL, LongbridgeProfitPeriod.fromKey(null))
+        assertEquals(LongbridgeProfitPeriod.ALL, LongbridgeProfitPeriod.fromKey("UNKNOWN"))
+        assertEquals(LongbridgeProfitPeriod.ALL, LongbridgeSettings().resolvedProfitPeriod)
+        assertEquals(LongbridgeCapsulePnlMode.TODAY, LongbridgeSettings().resolvedCapsulePnlMode)
+        assertEquals("当日", LongbridgeSettings().capsulePeriodShortLabel)
+        assertEquals(
+            "全部",
+            LongbridgeSettings(capsulePnlMode = LongbridgeCapsulePnlMode.CUMULATIVE.key).capsulePeriodShortLabel
+        )
+
+        val refDate = LocalDate.of(2026, 12, 1)
+        assertEquals("2026-12-01" to "2026-12-01", LongbridgeProfitPeriod.THIS_MONTH.resolveDateRange(refDate))
+        assertEquals("2026-11-01" to "2026-12-01", LongbridgeProfitPeriod.LAST_1M.resolveDateRange(refDate))
+        assertEquals("2026-06-01" to "2026-12-01", LongbridgeProfitPeriod.LAST_6M.resolveDateRange(refDate))
+        assertEquals("2026-01-01" to "2026-12-01", LongbridgeProfitPeriod.THIS_YEAR.resolveDateRange(refDate))
+        assertEquals("2025-12-01" to "2026-12-01", LongbridgeProfitPeriod.LAST_1Y.resolveDateRange(refDate))
+        assertNull(LongbridgeProfitPeriod.ALL.resolveDateRange(refDate))
+        assertEquals("2018-01-01" to "2026-12-01", LongbridgeProfitPeriod.ALL.resolveAllTimeFallbackRange(refDate))
+
+        // 完整 6 周期循环
+        var cursor = LongbridgeProfitPeriod.THIS_MONTH
+        val visited = mutableListOf<LongbridgeProfitPeriod>()
+        repeat(6) {
+            visited.add(cursor)
+            cursor = cursor.next()
+        }
+        assertEquals(LongbridgeProfitPeriod.entries, visited)
+        assertEquals(LongbridgeProfitPeriod.THIS_MONTH, cursor)
+    }
+
+    @Test
+    fun `parseProfitAnalysis extracts cumulative amount and percentage rate across formats`() {
+        // 1. 标准小数比率（0.6128 -> 61.28%）
+        val decimalRate = provider.parseProfitAnalysis(
+            """{"summary":{"sum_profit":"64280.50","sum_profit_rate":"0.6128","currency":"HKD"}}"""
+        )
+        assertEquals(64280.50, decimalRate.amount ?: 0.0, 0.01)
+        assertEquals(61.28, decimalRate.ratePercent ?: 0.0, 0.01)
+        assertEquals("HKD", decimalRate.currency)
+
+        // 2. 带 % 后缀字符串（"-8.45%" -> -8.45）
+        val percentString = provider.parseProfitAnalysis(
+            """{"data":{"total_profit":"-1234.50","total_simple_earning_yield":"-8.45%","currency":"USD"}}"""
+        )
+        assertEquals(-1234.50, percentString.amount ?: 0.0, 0.01)
+        assertEquals(-8.45, percentString.ratePercent ?: 0.0, 0.01)
+        assertEquals("USD", percentString.currency)
+
+        // 3. 接口未直接返回比率但提供投入成本时反推收益率
+        val fallbackComputed = provider.parseProfitAnalysis(
+            """{"summary":{"sum_profit":"25000.00","invest_amount":"100000.00","currency":"HKD"}}"""
+        )
+        assertEquals(25000.00, fallbackComputed.amount ?: 0.0, 0.01)
+        assertEquals(25.0, fallbackComputed.ratePercent ?: 0.0, 0.01)
+
+        // 4. 比率字段为百分数而非小数时，借助 invest_amount 交叉校验避免误乘 100
+        val crossChecked = provider.parseProfitAnalysis(
+            """{"summary":{"sum_profit":"12000.00","invest_amount":"100000.00","profit_rate":"12.00","currency":"HKD"}}"""
+        )
+        assertEquals(12.0, crossChecked.ratePercent ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun `resolveCapsulePnl switches between TODAY and CUMULATIVE with distinct tags and preserves rate on reproject`() {
+        val snapshot = LongbridgeFullSnapshot(
+            baseCurrency = "HKD",
+            displayCurrency = "HKD",
+            netAssets = 389_000.0,
+            todayPl = 3_420.50,
+            todayPlRatePercent = 0.89,
+            cumulativePl = 64_280.50,
+            cumulativePlRatePercent = 19.79,
+            cumulativePeriod = LongbridgeProfitPeriod.LAST_6M.key,
+            rawNetAssetsInBase = 389_000.0,
+            rawTodayPlInBase = 3_420.50,
+            rawCumulativePlInBase = 64_280.50,
+            rawCumulativeCurrency = "HKD",
+            exchangeRates = listOf(LongbridgeRatePair("HKD", "USD", 7.80))
+        )
+
+        val todayDisplay = snapshot.resolveCapsulePnl(
+            LongbridgeSettings(capsulePnlMode = LongbridgeCapsulePnlMode.TODAY.key)
+        )
+        assertEquals("当日", todayDisplay.periodLabel)
+        assertEquals("+HK$3,420", todayDisplay.formattedAmount)
+        assertEquals("+0.89%", todayDisplay.formattedRate)
+
+        val smallToday = snapshot.copy(todayPl = 912.13).resolveCapsulePnl(
+            LongbridgeSettings(capsulePnlMode = LongbridgeCapsulePnlMode.TODAY.key)
+        )
+        assertEquals("+HK$912.13", smallToday.formattedAmount)
+
+        val cumDisplay = snapshot.resolveCapsulePnl(
+            LongbridgeSettings(
+                profitPeriod = LongbridgeProfitPeriod.LAST_6M.key,
+                capsulePnlMode = LongbridgeCapsulePnlMode.CUMULATIVE.key
+            ),
+            compact = false
+        )
+        assertEquals("近6月", cumDisplay.periodLabel)
+        assertEquals("+HK$64,280", cumDisplay.formattedAmount)
+        assertEquals("+19.79%", cumDisplay.formattedRate)
+
+        val cumCompactDisplay = snapshot.resolveCapsulePnl(
+            LongbridgeSettings(
+                profitPeriod = LongbridgeProfitPeriod.LAST_6M.key,
+                capsulePnlMode = LongbridgeCapsulePnlMode.CUMULATIVE.key
+            ),
+            compact = true
+        )
+        assertEquals("+HK$6.4万", cumCompactDisplay.formattedAmount)
+
+        val maskedDisplay = snapshot.resolveCapsulePnl(
+            LongbridgeSettings(
+                profitPeriod = LongbridgeProfitPeriod.ALL.key,
+                capsulePnlMode = LongbridgeCapsulePnlMode.CUMULATIVE.key,
+                privacyMaskAmounts = true
+            )
+        )
+        assertEquals("全部", maskedDisplay.periodLabel)
+        assertEquals("HK$****", maskedDisplay.formattedAmount)
+        assertEquals("+19.79%", maskedDisplay.formattedRate)
+
+        val usdSnapshot = snapshot.reprojectToCurrency("USD")
+        assertEquals("USD", usdSnapshot.displayCurrency)
+        assertEquals(64_280.50 / 7.80, usdSnapshot.cumulativePl ?: 0.0, 0.5)
+        assertEquals(19.79, usdSnapshot.cumulativePlRatePercent ?: 0.0, 0.001)
+        assertEquals(LongbridgeProfitPeriod.LAST_6M.key, usdSnapshot.cumulativePeriod)
+    }
+
+    @Test
+    fun `fetchSnapshot discovers profit tool schema via tools_list and forwards period date range`() = runTest {
+        var capturedToolName: String? = null
+        var capturedArgs: JSONObject? = null
+        installStandardMcpDispatcher(
+            executionsResponseProvider = { okJsonEnvelope("{\"trades\":[]}") },
+            includeUsPostMarket = false,
+            toolsListResponseProvider = {
+                JSONObject().apply {
+                    put("jsonrpc", "2.0")
+                    put("id", 1)
+                    put("result", JSONObject().apply {
+                        put("tools", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("name", "profit_analysis_summary")
+                                put("inputSchema", JSONObject().apply {
+                                    put("type", "object")
+                                    put("properties", JSONObject().apply {
+                                        put("begin_date", JSONObject().put("type", "string"))
+                                        put("to_date", JSONObject().put("type", "string"))
+                                    })
+                                    put("required", JSONArray().put("begin_date").put("to_date"))
+                                })
+                            })
+                        })
+                    })
+                }.toString()
+            },
+            profitAnalysisHandler = { tool, args ->
+                capturedToolName = tool
+                capturedArgs = args
+                if (tool == "profit_analysis_summary" && args.has("begin_date") && args.has("to_date")) {
+                    okJsonEnvelope(
+                        """{"summary":{"sum_profit":"48200.00","sum_profit_rate":"0.1845","currency":"HKD"}}"""
+                    )
+                } else {
+                    errorJsonEnvelope("missing required begin_date/to_date")
+                }
+            }
+        )
+
+        val res = provider.fetchSnapshot(
+            "tok_test_abc",
+            LongbridgeSettings(
+                enabled = true,
+                displayCurrency = "HKD",
+                profitPeriod = LongbridgeProfitPeriod.LAST_6M.key
+            )
+        )
+        assertTrue("Expected Success: $res", res is LongbridgeFetchResult.Success)
+        val snap = (res as LongbridgeFetchResult.Success).snapshot
+        assertEquals("profit_analysis_summary", capturedToolName)
+        assertNotNull(capturedArgs)
+        val expectedRange = LongbridgeProfitPeriod.LAST_6M.resolveDateRange()!!
+        assertEquals(expectedRange.first, capturedArgs?.optString("begin_date"))
+        assertEquals(expectedRange.second, capturedArgs?.optString("to_date"))
+        assertEquals(48200.00, snap.cumulativePl ?: 0.0, 0.01)
+        assertEquals(18.45, snap.cumulativePlRatePercent ?: 0.0, 0.01)
+        assertEquals(LongbridgeProfitPeriod.LAST_6M.key, snap.cumulativePeriod)
+    }
+
+    @Test
+    fun `parseProfitAnalysis handles Longbridge MCP TRUNCATED banner with nested brackets and _jq optimization`() = runTest {
+        val rawWithTruncatedNotice =
+            "[TRUNCATED — partial result, do not treat it as complete: /sublist/items kept the first 20 of 52 items. " +
+                "The full result was 38420 bytes, over the client's tool-result size limit. " +
+                "If the tool takes a date range or count, narrow it; otherwise select fields or a slice with _jq " +
+                "(e.g. _jq `.sublist.items[20:]` returns the rest of /sublist/items).] " +
+                """{"updated_at":"2026-12-01","sum_profit":"-9150.25","sum_profit_rate":"-0.7573","currency":"USD","invest_amount":"12082.73"}"""
+
+        val parsed = provider.parseProfitAnalysis(rawWithTruncatedNotice)
+        assertEquals(-9150.25, parsed.amount ?: 0.0, 0.01)
+        assertEquals(-75.73, parsed.ratePercent ?: 0.0, 0.01)
+        assertEquals("USD", parsed.currency)
+
+        // 当 tools/list 暴露 start / end / _jq 时，自动携带 _jq="del(.sublist)" 与 yyyy-mm-dd 日期区间
+        var capturedArgs: JSONObject? = null
+        installStandardMcpDispatcher(
+            executionsResponseProvider = { okJsonEnvelope("{\"trades\":[]}") },
+            includeUsPostMarket = false,
+            toolsListResponseProvider = {
+                JSONObject().apply {
+                    put("jsonrpc", "2.0")
+                    put("id", 1)
+                    put("result", JSONObject().apply {
+                        put("tools", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("name", "profit_analysis")
+                                put("inputSchema", JSONObject().apply {
+                                    put("type", "object")
+                                    put("properties", JSONObject().apply {
+                                        put("start", JSONObject().put("type", "string"))
+                                        put("end", JSONObject().put("type", "string"))
+                                        put("_jq", JSONObject().put("type", "string"))
+                                    })
+                                })
+                            })
+                        })
+                    })
+                }.toString()
+            },
+            profitAnalysisHandler = { _, args ->
+                capturedArgs = args
+                okJsonEnvelope(
+                    """{"sum_profit":"12800.00","sum_profit_rate":"0.1520","currency":"USD"}"""
+                )
+            }
+        )
+
+        val res = provider.fetchSnapshot(
+            "tok_test_abc",
+            LongbridgeSettings(
+                enabled = true,
+                displayCurrency = "HKD",
+                profitPeriod = LongbridgeProfitPeriod.THIS_YEAR.key
+            )
+        )
+        assertTrue("Expected Success: $res", res is LongbridgeFetchResult.Success)
+        val snap = (res as LongbridgeFetchResult.Success).snapshot
+        assertEquals("del(.sublist)", capturedArgs?.optString("_jq"))
+        val expectedRange = LongbridgeProfitPeriod.THIS_YEAR.resolveDateRange()!!
+        assertEquals(expectedRange.first, capturedArgs?.optString("start"))
+        assertEquals(expectedRange.second, capturedArgs?.optString("end"))
+        // 12800 USD * 7.78 = 99584 HKD
+        assertEquals(12800.0 * 7.78, snap.cumulativePl ?: 0.0, 1.0)
+        assertEquals(15.20, snap.cumulativePlRatePercent ?: 0.0, 0.01)
+    }
+
     private fun installStandardMcpDispatcher(
         executionsResponseProvider: () -> String,
         includeUsPostMarket: Boolean,
@@ -374,13 +637,28 @@ class LongbridgeProviderAndPortfolioTest {
                 "HK" -> okJsonEnvelope("""{"temperature":46,"valuation":38,"sentiment":52}""")
                 else -> okJsonEnvelope("""{"temperature":58,"valuation":49,"sentiment":66}""")
             }
-        }
+        },
+        toolsListResponseProvider: (() -> String)? = null,
+        profitAnalysisHandler: ((String, JSONObject) -> String)? = null
     ) {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = request.body.readUtf8()
                 val reqJson = JSONObject(body)
-                val toolName = reqJson.getJSONObject("params").getString("name")
+                if (reqJson.optString("method") == "tools/list") {
+                    val toolsResp = toolsListResponseProvider?.invoke() ?: JSONObject().apply {
+                        put("jsonrpc", "2.0")
+                        put("id", 1)
+                        put("result", JSONObject().put("tools", JSONArray()))
+                    }.toString()
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "application/json")
+                        .setBody(toolsResp)
+                }
+                val params = reqJson.optJSONObject("params") ?: JSONObject()
+                val toolName = params.optString("name")
+                val toolArgs = params.optJSONObject("arguments") ?: JSONObject()
                 val respBody = when (toolName) {
                     "account_balance" -> okJsonEnvelope(
                         JSONObject().put(
@@ -513,15 +791,17 @@ class LongbridgeProviderAndPortfolioTest {
 
                     "today_executions" -> executionsResponseProvider()
                     "fund_position_overview" -> okJsonEnvelope(JSONObject().put("list", JSONArray()).toString())
-                    "profit_analysis" -> okJsonEnvelope(
-                        JSONObject().put(
-                            "summary",
-                            JSONObject().apply {
-                                put("sum_profit", "32500.00")
-                                put("currency", "HKD")
-                            }
-                        ).toString()
-                    )
+                    "profit_analysis", "profit_analysis_summary" -> profitAnalysisHandler?.invoke(toolName, toolArgs)
+                        ?: okJsonEnvelope(
+                            JSONObject().put(
+                                "summary",
+                                JSONObject().apply {
+                                    put("sum_profit", "32500.00")
+                                    put("sum_profit_rate", "0.1940")
+                                    put("currency", "HKD")
+                                }
+                            ).toString()
+                        )
 
                     else -> errorJsonEnvelope("unknown tool $toolName")
                 }

@@ -109,6 +109,7 @@ fun MultiAccountQuotaSection(
     isMockMode: Boolean = false,
     refreshIntervalMinutes: Int = 15,
     enableScroll: Boolean = true,
+    wideTwoColumnGrid: Boolean = false,
     onAddAccount: () -> Unit = {},
     onRefreshAccount: (accountId: String) -> Unit = {},
     onDeleteAccount: (accountId: String) -> Unit = {},
@@ -145,70 +146,140 @@ fun MultiAccountQuotaSection(
         parsed + canonical.filterNot { it in parsed }
     }
 
+    val visibleProviders = remember(normalizedOrder, chatGptAccounts, antigravityAccounts, deepSeekAccounts) {
+        normalizedOrder.filter { key ->
+            when (key) {
+                "CHATGPT" -> chatGptAccounts.isNotEmpty()
+                "ANTIGRAVITY" -> antigravityAccounts.isNotEmpty()
+                "DEEPSEEK" -> deepSeekAccounts.isNotEmpty()
+                else -> false
+            }
+        }
+    }
+
+    @Composable
+    fun RenderProviderBox(providerKey: String, boxModifier: Modifier) {
+        when (providerKey) {
+            "CHATGPT" -> if (chatGptAccounts.isNotEmpty()) {
+                ChatGptUnifiedSubscriptionBox(
+                    accounts = chatGptAccounts,
+                    snapshots = snapshots,
+                    loadingMap = loadingMap,
+                    isNightMode = isNightMode,
+                    areControlsVisible = areControlsVisible,
+                    isCompact = isCompact,
+                    isNumbersOnly = isNumbersOnly,
+                    isRelaxedVertical = isRelaxedVertical,
+                    isMockMode = isMockMode,
+                    refreshIntervalMinutes = refreshIntervalMinutes,
+                    onAccountClick = onAccountClick,
+                    onRevealControls = onRevealControls,
+                    onRefreshAccount = onRefreshAccount,
+                    onDeleteAccount = onDeleteAccount,
+                    modifier = boxModifier
+                )
+            }
+
+            "ANTIGRAVITY" -> if (antigravityAccounts.isNotEmpty()) {
+                GoogleAntigravityUnifiedSubscriptionBox(
+                    accounts = antigravityAccounts,
+                    snapshots = snapshots,
+                    loadingMap = loadingMap,
+                    isNightMode = isNightMode,
+                    areControlsVisible = areControlsVisible,
+                    isCompact = isCompact,
+                    isNumbersOnly = isNumbersOnly,
+                    isRelaxedVertical = isRelaxedVertical,
+                    isMockMode = isMockMode,
+                    refreshIntervalMinutes = refreshIntervalMinutes,
+                    onAccountClick = onAccountClick,
+                    onRevealControls = onRevealControls,
+                    onRefreshAccount = onRefreshAccount,
+                    onDeleteAccount = onDeleteAccount,
+                    modifier = boxModifier
+                )
+            }
+
+            "DEEPSEEK" -> if (deepSeekAccounts.isNotEmpty()) {
+                DeepSeekUnifiedSubscriptionBox(
+                    accounts = deepSeekAccounts,
+                    snapshots = snapshots,
+                    loadingMap = loadingMap,
+                    isNightMode = isNightMode,
+                    areControlsVisible = areControlsVisible,
+                    isCompact = isCompact,
+                    isRelaxedVertical = isRelaxedVertical,
+                    isMockMode = isMockMode,
+                    refreshIntervalMinutes = refreshIntervalMinutes,
+                    onAccountClick = onAccountClick,
+                    onRevealControls = onRevealControls,
+                    onRefreshAccount = onRefreshAccount,
+                    onDeleteAccount = onDeleteAccount,
+                    modifier = boxModifier
+                )
+            }
+        }
+    }
+
     Column(
         modifier = if (enableScroll) modifier.verticalScroll(rememberScrollState()) else modifier,
-        verticalArrangement = Arrangement.spacedBy(spacing)
+        verticalArrangement = Arrangement.spacedBy(if (wideTwoColumnGrid) 10.dp else spacing)
     ) {
-        normalizedOrder.forEach { providerKey ->
-            when (providerKey) {
-                "CHATGPT" -> if (chatGptAccounts.isNotEmpty()) {
-                    ChatGptUnifiedSubscriptionBox(
-                        accounts = chatGptAccounts,
-                        snapshots = snapshots,
-                        loadingMap = loadingMap,
-                        isNightMode = isNightMode,
-                        areControlsVisible = areControlsVisible,
-                        isCompact = isCompact,
-                        isNumbersOnly = isNumbersOnly,
-                        isRelaxedVertical = isRelaxedVertical,
-                        isMockMode = isMockMode,
-                        refreshIntervalMinutes = refreshIntervalMinutes,
-                        onAccountClick = onAccountClick,
-                        onRevealControls = onRevealControls,
-                        onRefreshAccount = onRefreshAccount,
-                        onDeleteAccount = onDeleteAccount,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        if (wideTwoColumnGrid && visibleProviders.size >= 2) {
+            when (visibleProviders.size) {
+                2 -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        RenderProviderBox(visibleProviders[0], Modifier.weight(1f))
+                        RenderProviderBox(visibleProviders[1], Modifier.weight(1f))
+                    }
                 }
-
-                "ANTIGRAVITY" -> if (antigravityAccounts.isNotEmpty()) {
-                    GoogleAntigravityUnifiedSubscriptionBox(
-                        accounts = antigravityAccounts,
-                        snapshots = snapshots,
-                        loadingMap = loadingMap,
-                        isNightMode = isNightMode,
-                        areControlsVisible = areControlsVisible,
-                        isCompact = isCompact,
-                        isNumbersOnly = isNumbersOnly,
-                        isRelaxedVertical = isRelaxedVertical,
-                        isMockMode = isMockMode,
-                        refreshIntervalMinutes = refreshIntervalMinutes,
-                        onAccountClick = onAccountClick,
-                        onRevealControls = onRevealControls,
-                        onRefreshAccount = onRefreshAccount,
-                        onDeleteAccount = onDeleteAccount,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                else -> {
+                    // 3 个平台在类方形内屏（677×763dp / 763×677dp）智能双列网格排布，严格遵循自定义排序
+                    val deepSeekIdx = visibleProviders.indexOf("DEEPSEEK")
+                    when (deepSeekIdx) {
+                        0 -> {
+                            RenderProviderBox(visibleProviders[0], Modifier.fillMaxWidth())
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                RenderProviderBox(visibleProviders[1], Modifier.weight(1f))
+                                RenderProviderBox(visibleProviders[2], Modifier.weight(1f))
+                            }
+                        }
+                        1 -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                RenderProviderBox(visibleProviders[0], Modifier.weight(1.18f))
+                                RenderProviderBox(visibleProviders[1], Modifier.weight(0.82f))
+                            }
+                            RenderProviderBox(visibleProviders[2], Modifier.fillMaxWidth())
+                        }
+                        else -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                RenderProviderBox(visibleProviders[0], Modifier.weight(1f))
+                                RenderProviderBox(visibleProviders[1], Modifier.weight(1f))
+                            }
+                            RenderProviderBox(visibleProviders[2], Modifier.fillMaxWidth())
+                        }
+                    }
                 }
-
-                "DEEPSEEK" -> if (deepSeekAccounts.isNotEmpty()) {
-                    DeepSeekUnifiedSubscriptionBox(
-                        accounts = deepSeekAccounts,
-                        snapshots = snapshots,
-                        loadingMap = loadingMap,
-                        isNightMode = isNightMode,
-                        areControlsVisible = areControlsVisible,
-                        isCompact = isCompact,
-                        isRelaxedVertical = isRelaxedVertical,
-                        isMockMode = isMockMode,
-                        refreshIntervalMinutes = refreshIntervalMinutes,
-                        onAccountClick = onAccountClick,
-                        onRevealControls = onRevealControls,
-                        onRefreshAccount = onRefreshAccount,
-                        onDeleteAccount = onDeleteAccount,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+            }
+        } else {
+            visibleProviders.forEach { providerKey ->
+                RenderProviderBox(providerKey, Modifier.fillMaxWidth())
             }
         }
 
@@ -997,11 +1068,11 @@ private fun PureNumberDualQuotaRow(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 2.5.dp else if (isCompact) 4.dp else 7.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 2.5.dp else if (isCompact) 4.dp else 6.dp)
         ) {
             // 左区：状态点 + 名称 + 套餐/重置次数或轨道标记
             Column(
-                modifier = Modifier.weight(if (isNarrow) 1.25f else if (isCompact) 1.06f else 1.12f),
+                modifier = Modifier.weight(if (isNarrow) 1.25f else if (isCompact) 1.08f else 1.24f),
                 verticalArrangement = Arrangement.spacedBy(1.5.dp)
             ) {
                 Row(
@@ -1069,7 +1140,7 @@ private fun PureNumberDualQuotaRow(
 
             // 中区：5 小时额度（标签 + 重置时刻 / 等宽大数字%）
             Column(
-                modifier = Modifier.weight(if (isNarrow) 0.88f else 0.95f),
+                modifier = Modifier.weight(if (isNarrow) 0.88f else 0.88f),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Row(

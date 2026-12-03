@@ -1,11 +1,13 @@
 package com.chronodesk.app.data.provider
 
+import android.util.Log
 import com.chronodesk.app.data.model.LongbridgeCashItem
 import com.chronodesk.app.data.model.LongbridgeConnectionState
 import com.chronodesk.app.data.model.LongbridgeFullSnapshot
 import com.chronodesk.app.data.model.LongbridgeIndexQuote
 import com.chronodesk.app.data.model.LongbridgeMarketTemp
 import com.chronodesk.app.data.model.LongbridgePositionItem
+import com.chronodesk.app.data.model.LongbridgeProfitPeriod
 import com.chronodesk.app.data.model.LongbridgeRatePair
 import com.chronodesk.app.data.model.LongbridgeSettings
 import com.chronodesk.app.data.network.NetworkClient
@@ -28,11 +30,13 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 data class LongbridgePkcePair(
@@ -94,6 +98,22 @@ private data class BenchmarkIndexSpec(
     val market: String
 )
 
+private data class ProfitToolSchema(
+    val toolName: String,
+    val startKey: String? = null,
+    val endKey: String? = null,
+    val periodKey: String? = null,
+    val periodEnumValues: List<String> = emptyList(),
+    val requiredKeys: Set<String> = emptySet(),
+    val hasJqParam: Boolean = false
+)
+
+internal data class ProfitAnalysisMetric(
+    val amount: Double? = null,
+    val ratePercent: Double? = null,
+    val currency: String? = null
+)
+
 /**
  * 长桥 (Longbridge) 官方托管 MCP + OAuth 2.1 只读数据提供者：
  * - 支持中国大陆 `.cn` 与国际 `.com` 端点；
@@ -105,6 +125,7 @@ open class LongbridgeDataProvider @JvmOverloads constructor(
     private val mcpBaseUrlOverride: String? = null,
     private val oauthBaseUrlOverride: String? = null
 ) {
+    private val profitToolSchemaCache = ConcurrentHashMap<String, ProfitToolSchema>()
 
     fun resolveMcpBaseUrl(region: String): String {
         mcpBaseUrlOverride?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -441,16 +462,15 @@ open class LongbridgeDataProvider @JvmOverloads constructor(
             else -> {}
         }
 
-        var cumulativePl: Double? = null
-        var cumulativeCurrency: String? = null
-        when (val paOut = callMcpTool(mcpUrl, accessToken, "profit_analysis", JSONObject())) {
-            is McpToolOutcome.Ok -> {
-                val (paVal, paCurr) = parseProfitAnalysis(paOut.rawText)
-                cumulativePl = paVal
-                cumulativeCurrency = paCurr
-            }
-            else -> {}
-        }
+        val targetPeriod = settings.resolvedProfitPeriod
+        val profitMetric = fetchProfitAnalysis(
+            mcpUrl = mcpUrl,
+            accessToken = accessToken,
+            period = targetPeriod
+        )
+        val cumulativePl = profitMetric.amount
+        val cumulativePlRatePercent = profitMetric.ratePercent
+        val cumulativeCurrency = profitMetric.currency
 
         // 7. 计算逐标的与组合整体当日盈亏
         var totalStockTodayPlInBase = 0.0
@@ -587,6 +607,8 @@ open class LongbridgeDataProvider @JvmOverloads constructor(
             todayPl = rawTodayPlInBase,
             todayPlRatePercent = todayPlRatePercent,
             cumulativePl = cumulativePl,
+            cumulativePlRatePercent = cumulativePlRatePercent,
+            cumulativePeriod = targetPeriod.key,
             riskLevel = balanceParsed.riskLevel,
             marginCall = balanceParsed.marginCall,
             cashDetails = balanceParsed.cashDetails,
@@ -1041,14 +1063,388 @@ open class LongbridgeDataProvider @JvmOverloads constructor(
         }
     }
 
-    private fun parseProfitAnalysis(rawText: String): Pair<Double?, String?> {
-        val root = parseJsonObjectSafe(rawText) ?: return null to null
+    private fun discoverProfitAnalysisTool(mcpUrl: String, accessToken: String): ProfitToolSchema? {
+        profitToolSchemaCache[mcpUrl]?.let { return it }
+        return try {
+            val rpcBody = JSONObject().apply {
+                put("jsonrpc", "2.0")
+                put("id", 1)
+                put("method", "tools/list")
+                put("params", JSONObject())
+            }
+            val req = Request.Builder()
+                .url(mcpUrl)
+                .post(rpcBody.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .header("Authorization", "Bearer $accessToken")
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val rawBody = resp.body?.string().orEmpty()
+                val envelope = parseMcpEnvelope(rawBody) ?: return null
+                val toolsArr = envelope.optJSONObject("result")?.optJSONArray("tools") ?: return null
+
+                val profitCandidates = mutableListOf<JSONObject>()
+                val relatedNames = mutableListOf<String>()
+                for (i in 0 until toolsArr.length()) {
+                    val item = toolsArr.optJSONObject(i) ?: continue
+                    val name = item.optString("name", "").trim()
+                    val lower = name.lowercase(Locale.US)
+                    if (lower.contains("profit") || lower.contains("pnl") || lower.contains("return") || lower.contains("asset")) {
+                        relatedNames.add(name)
+                    }
+                    if (lower == "profit_analysis" || lower == "profit_analysis_summary" ||
+                        (lower.contains("profit") && !lower.contains("detail") && !lower.contains("flow") && !lower.contains("market") && !lower.contains("stock"))
+                    ) {
+                        profitCandidates.add(item)
+                    }
+                }
+                Log.d(TAG_LB, "MCP related profit/asset tools=$relatedNames")
+                if (profitCandidates.isEmpty()) {
+                    Log.w(TAG_LB, "MCP tools/list returned ${toolsArr.length()} tools, no profit summary tool matched")
+                    return null
+                }
+
+                val chosen = profitCandidates.firstOrNull {
+                    val l = it.optString("name").lowercase(Locale.US)
+                    l == "profit_analysis" || l == "profit_analysis_summary"
+                } ?: profitCandidates.first()
+
+                val toolName = chosen.optString("name").trim()
+                val inputSchema = chosen.optJSONObject("inputSchema") ?: chosen.optJSONObject("input_schema")
+                val props = inputSchema?.optJSONObject("properties")
+                val propKeys = buildList {
+                    val it = props?.keys()
+                    while (it != null && it.hasNext()) add(it.next())
+                }
+                val reqArr = inputSchema?.optJSONArray("required")
+                val requiredKeys = buildSet {
+                    if (reqArr != null) {
+                        for (i in 0 until reqArr.length()) {
+                            reqArr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                }
+
+                val startKey = listOf("start_date", "start", "begin_date", "from_date", "start_at", "from")
+                    .firstOrNull { key -> propKeys.any { it.equals(key, ignoreCase = true) } }
+                    ?.let { k -> propKeys.first { it.equals(k, ignoreCase = true) } }
+                val endKey = listOf("end_date", "end", "to_date", "end_at", "to")
+                    .firstOrNull { key -> propKeys.any { it.equals(key, ignoreCase = true) } }
+                    ?.let { k -> propKeys.first { it.equals(k, ignoreCase = true) } }
+                val periodKey = listOf("period", "time_range", "date_range", "range", "duration", "timeframe", "type")
+                    .firstOrNull { key -> propKeys.any { it.equals(key, ignoreCase = true) } }
+                    ?.let { k -> propKeys.first { it.equals(k, ignoreCase = true) } }
+                val periodEnums = buildList {
+                    val enumArr = periodKey?.let { props?.optJSONObject(it)?.optJSONArray("enum") }
+                    if (enumArr != null) {
+                        for (i in 0 until enumArr.length()) {
+                            enumArr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                }
+
+                val hasJq = propKeys.any { it == "_jq" }
+                val schema = ProfitToolSchema(
+                    toolName = toolName,
+                    startKey = startKey,
+                    endKey = endKey,
+                    periodKey = periodKey,
+                    periodEnumValues = periodEnums,
+                    requiredKeys = requiredKeys,
+                    hasJqParam = hasJq
+                )
+                Log.d(
+                    TAG_LB,
+                    "Discovered profit tool=$toolName props=$propKeys req=$requiredKeys enums=$periodEnums hasJq=$hasJq"
+                )
+                profitToolSchemaCache[mcpUrl] = schema
+                schema
+            }
+        } catch (e: Exception) {
+            Log.w(TAG_LB, "MCP tools/list skipped: ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchProfitAnalysis(
+        mcpUrl: String,
+        accessToken: String,
+        period: LongbridgeProfitPeriod,
+        today: LocalDate = LocalDate.now()
+    ): ProfitAnalysisMetric {
+        val schema = discoverProfitAnalysisTool(mcpUrl, accessToken)
+        val attempts = buildProfitAnalysisCandidates(period, schema, today)
+        var lastError: String? = null
+        for ((toolName, args) in attempts) {
+            when (val out = callMcpTool(mcpUrl, accessToken, toolName, args)) {
+                is McpToolOutcome.Ok -> {
+                    val parsed = parseProfitAnalysis(out.rawText)
+                    val topKeys = extractTopJsonKeys(out.rawText)
+                    if (parsed.amount != null || parsed.ratePercent != null) {
+                        val extraShape = if (parsed.ratePercent == null) {
+                            " shape=" + stripLeadingMcpNotice(out.rawText)
+                                .replace(Regex("[0-9]"), "#")
+                                .replace(Regex("\\s+"), " ")
+                                .take(420)
+                        } else {
+                            ""
+                        }
+                        Log.d(
+                            TAG_LB,
+                            "profit_analysis ok tool=$toolName args=${args.keys().asSequence().toList()} hasAmt=${parsed.amount != null} hasRate=${parsed.ratePercent != null} curr=${parsed.currency} keys=$topKeys$extraShape"
+                        )
+                        return parsed
+                    }
+                    val skeleton = stripLeadingMcpNotice(out.rawText)
+                        .replace(Regex("[0-9]"), "#")
+                        .replace(Regex("\\s+"), " ")
+                        .take(420)
+                    Log.w(
+                        TAG_LB,
+                        "profit_analysis empty tool=$toolName args=${args.keys().asSequence().toList()} keys=$topKeys shape=$skeleton"
+                    )
+                }
+                is McpToolOutcome.ScopeMissing -> {
+                    Log.w(TAG_LB, "profit_analysis scope missing tool=$toolName: ${out.message}")
+                    return ProfitAnalysisMetric()
+                }
+                is McpToolOutcome.AuthExpired -> {
+                    Log.w(TAG_LB, "profit_analysis auth expired tool=$toolName")
+                    return ProfitAnalysisMetric()
+                }
+                is McpToolOutcome.Failed -> {
+                    lastError = "${toolName}(${args.keys().asSequence().toList()}): ${out.message}"
+                    Log.w(TAG_LB, "profit_analysis attempt failed -> $lastError")
+                }
+            }
+        }
+        if (lastError != null) {
+            Log.w(TAG_LB, "profit_analysis exhausted for period=${period.key}, last=$lastError")
+        }
+        return ProfitAnalysisMetric()
+    }
+
+    private fun buildProfitAnalysisCandidates(
+        period: LongbridgeProfitPeriod,
+        schema: ProfitToolSchema?,
+        today: LocalDate
+    ): List<Pair<String, JSONObject>> {
+        val list = mutableListOf<Pair<String, JSONObject>>()
+        val seen = HashSet<String>()
+        fun addUnique(tool: String, args: JSONObject) {
+            val sig = "$tool|${args}"
+            if (seen.add(sig)) list.add(tool to args)
+        }
+        fun addWithOptionalJq(tool: String, baseArgs: JSONObject, useJq: Boolean) {
+            if (useJq) {
+                val withJq = JSONObject(baseArgs.toString()).put("_jq", "del(.sublist)")
+                addUnique(tool, withJq)
+            }
+            addUnique(tool, baseArgs)
+        }
+
+        val dateRange = period.resolveDateRange(today)
+        val allFallbackRange = period.resolveAllTimeFallbackRange(today)
+
+        if (schema != null) {
+            val tool = schema.toolName
+            val matchedPeriodEnum = schema.periodKey?.let {
+                resolvePeriodEnumToken(period, schema.periodEnumValues)
+            }
+            if (schema.periodKey != null && matchedPeriodEnum != null) {
+                addWithOptionalJq(tool, JSONObject().put(schema.periodKey, matchedPeriodEnum), schema.hasJqParam)
+            }
+            if (schema.startKey != null && schema.endKey != null) {
+                if (dateRange != null) {
+                    addWithOptionalJq(
+                        tool,
+                        JSONObject().put(schema.startKey, dateRange.first).put(schema.endKey, dateRange.second),
+                        schema.hasJqParam
+                    )
+                } else {
+                    if (schema.startKey !in schema.requiredKeys && schema.endKey !in schema.requiredKeys) {
+                        addWithOptionalJq(tool, JSONObject(), schema.hasJqParam)
+                    }
+                    addWithOptionalJq(
+                        tool,
+                        JSONObject().put(schema.startKey, allFallbackRange.first).put(schema.endKey, allFallbackRange.second),
+                        schema.hasJqParam
+                    )
+                }
+            } else if (period == LongbridgeProfitPeriod.ALL) {
+                addWithOptionalJq(tool, JSONObject(), schema.hasJqParam)
+            }
+        }
+
+        // 静态兜底候选（兼容未开放 tools/list 的服务端或 Mock 测试）
+        val fallbackTools = listOf("profit_analysis", "profit_analysis_summary")
+        if (dateRange != null) {
+            for (t in fallbackTools) {
+                addUnique(t, JSONObject().put("start", dateRange.first).put("end", dateRange.second))
+                addUnique(t, JSONObject().put("start_date", dateRange.first).put("end_date", dateRange.second))
+            }
+        } else {
+            addUnique("profit_analysis", JSONObject())
+            addUnique("profit_analysis", JSONObject().put("start", allFallbackRange.first).put("end", allFallbackRange.second))
+            addUnique("profit_analysis", JSONObject().put("start_date", allFallbackRange.first).put("end_date", allFallbackRange.second))
+            addUnique("profit_analysis_summary", JSONObject())
+            addUnique("profit_analysis_summary", JSONObject().put("start_date", allFallbackRange.first).put("end_date", allFallbackRange.second))
+        }
+        return list
+    }
+
+    private fun resolvePeriodEnumToken(
+        period: LongbridgeProfitPeriod,
+        enums: List<String>
+    ): String? {
+        if (enums.isEmpty()) return null
+        val preferred = when (period) {
+            LongbridgeProfitPeriod.THIS_MONTH -> listOf("this_month", "mtd", "current_month", "month")
+            LongbridgeProfitPeriod.LAST_1M -> listOf("1m", "last_1m", "1month", "one_month", "last_month", "30d", "recent_1m")
+            LongbridgeProfitPeriod.LAST_6M -> listOf("6m", "last_6m", "6month", "six_months", "half_year", "180d", "recent_6m")
+            LongbridgeProfitPeriod.THIS_YEAR -> listOf("ytd", "this_year", "year_to_date", "current_year")
+            LongbridgeProfitPeriod.LAST_1Y -> listOf("1y", "last_1y", "1year", "one_year", "last_year", "365d", "recent_1y")
+            LongbridgeProfitPeriod.ALL -> listOf("all", "all_time", "total", "since_inception", "max")
+        }
+        for (cand in preferred) {
+            val hit = enums.firstOrNull { it.equals(cand, ignoreCase = true) }
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun extractTopJsonKeys(rawText: String): List<String> {
+        val root = parseJsonObjectSafe(rawText) ?: return emptyList()
+        return root.keys().asSequence().toList().take(12)
+    }
+
+    internal fun parseProfitAnalysis(rawText: String): ProfitAnalysisMetric {
+        val root = parseJsonObjectSafe(rawText) ?: return ProfitAnalysisMetric()
+        val dataObj = root.optJSONObject("data")
         val summary = root.optJSONObject("summary")
-            ?: root.optJSONObject("data")?.optJSONObject("summary")
+            ?: dataObj?.optJSONObject("summary")
+            ?: root.optJSONObject("profit_analysis")
+            ?: dataObj?.optJSONObject("profit_analysis")
+            ?: dataObj
             ?: root
-        val sumProfit = optFiniteDouble(summary, "sum_profit")
-        val currency = optCleanString(summary, "currency")?.let { LongbridgeFullSnapshot.normalizeCurrency(it) }
-        return sumProfit to currency
+
+        val amountKeys = listOf(
+            "sum_profit", "total_profit", "cumulative_profit", "period_profit",
+            "net_profit", "profit", "total_pl", "pl"
+        )
+        var sumProfit = amountKeys.firstNotNullOfOrNull { optFiniteDouble(summary, it) }
+            ?: amountKeys.firstNotNullOfOrNull { optFiniteDouble(root, it) }
+
+        if (sumProfit == null) {
+            val listArr = summary.optJSONArray("profits")
+                ?: dataObj?.optJSONArray("profits")
+                ?: root.optJSONArray("profits")
+                ?: summary.optJSONArray("list")
+            if (listArr != null && listArr.length() > 0) {
+                var acc = 0.0
+                var found = false
+                for (i in 0 until listArr.length()) {
+                    val item = listArr.optJSONObject(i) ?: continue
+                    val v = optFiniteDouble(item, "sum_profit")
+                        ?: optFiniteDouble(item, "profit")
+                        ?: optFiniteDouble(item, "total_profit")
+                    if (v != null) {
+                        acc += v
+                        found = true
+                    }
+                }
+                if (found) sumProfit = acc
+            }
+        }
+
+        val currency = (optCleanString(summary, "currency")
+            ?: optCleanString(summary, "base_currency")
+            ?: optCleanString(root, "currency"))
+            ?.let { LongbridgeFullSnapshot.normalizeCurrency(it) }
+
+        val ratePercent = parseProfitRatePercent(summary, root, sumProfit)
+        return ProfitAnalysisMetric(
+            amount = sumProfit,
+            ratePercent = ratePercent,
+            currency = currency
+        )
+    }
+
+    private fun parseProfitRatePercent(
+        summary: JSONObject,
+        root: JSONObject,
+        amount: Double?
+    ): Double? {
+        val baseCapital: Double? = run {
+            val invest = optFiniteDouble(summary, "invest_amount")
+                ?: optFiniteDouble(summary, "cost_basis")
+                ?: optFiniteDouble(summary, "initial_asset_value")
+                ?: optFiniteDouble(root, "invest_amount")
+            if (invest != null && invest > 1e-6) {
+                invest
+            } else if (amount != null) {
+                val ending = optFiniteDouble(summary, "ending_asset_value")
+                    ?: optFiniteDouble(summary, "current_total_asset")
+                    ?: optFiniteDouble(root, "ending_asset_value")
+                ending?.let { it - amount }?.takeIf { it > 1e-6 }
+            } else {
+                null
+            }
+        }
+
+        val rateKeys = listOf(
+            "sum_profit_rate",
+            "total_simple_earning_yield",
+            "simple_yield",
+            "total_time_earning_yield",
+            "time_weighted_return",
+            "twr",
+            "profit_rate",
+            "return_rate",
+            "cumulative_return_rate",
+            "yield_rate",
+            "earning_yield",
+            "profit_ratio",
+            "sum_profit_percent",
+            "profit_percent",
+            "rate"
+        )
+
+        for (key in rateKeys) {
+            val container = when {
+                summary.has(key) && !summary.isNull(key) -> summary
+                root.has(key) && !root.isNull(key) -> root
+                else -> continue
+            }
+            val rawStr = container.opt(key)?.toString()?.trim().orEmpty()
+            if (rawStr.isEmpty() || rawStr.equals("null", ignoreCase = true)) continue
+            if (rawStr.endsWith("%")) {
+                val pct = rawStr.removeSuffix("%").trim().replace(",", "").toDoubleOrNull()
+                if (pct != null && pct.isFinite()) return pct
+                continue
+            }
+            val num = rawStr.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() } ?: continue
+            val lowerKey = key.lowercase(Locale.US)
+            if (lowerKey.contains("percent") || lowerKey.contains("pct")) {
+                return num
+            }
+            if (amount != null && baseCapital != null && baseCapital > 1e-6) {
+                val expectedPct = (amount / baseCapital) * 100.0
+                val asRatioPct = num * 100.0
+                return if (abs(asRatioPct - expectedPct) <= abs(num - expectedPct)) asRatioPct else num
+            }
+            // Longbridge OpenAPI 的 *_rate / *_yield / twr 默认返回小数比例（如 "0.6128" 表示 61.28%）
+            return if (abs(num) <= 5.0) num * 100.0 else num
+        }
+
+        // 若接口仅返回金额与投入/期初资产，自动反推区间收益率
+        if (amount != null && baseCapital != null && baseCapital > 1e-6) {
+            return (amount / baseCapital) * 100.0
+        }
+        return null
     }
 
     private fun fetchBenchmarkIndices(mcpUrl: String, accessToken: String): List<LongbridgeIndexQuote> {
@@ -1175,14 +1571,49 @@ open class LongbridgeDataProvider @JvmOverloads constructor(
         return out
     }
 
-    private fun parseJsonTokener(rawText: String): Any? {
+    internal fun stripLeadingMcpNotice(rawText: String): String {
         val clean = rawText.trim()
-        if (clean.isEmpty()) return null
-        return try {
-            JSONTokener(clean).nextValue()
+        if (clean.isEmpty()) return clean
+        if (clean.startsWith("[TRUNCATED", ignoreCase = true) || clean.startsWith("[NOTE", ignoreCase = true)) {
+            var depth = 0
+            for (i in clean.indices) {
+                when (clean[i]) {
+                    '[' -> depth++
+                    ']' -> {
+                        depth--
+                        if (depth == 0) {
+                            val tail = clean.substring(i + 1).trim()
+                            if (tail.startsWith("{") || tail.startsWith("[")) {
+                                return tail
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        return clean
+    }
+
+    private fun parseJsonTokener(rawText: String): Any? {
+        val stripped = stripLeadingMcpNotice(rawText)
+        if (stripped.isEmpty()) return null
+        val direct = try {
+            JSONTokener(stripped).nextValue()
         } catch (_: Exception) {
             null
         }
+        if (direct is JSONObject || direct is JSONArray) return direct
+
+        // 兜底：若前缀含其他非标准提示文本，提取首个 JSON 对象
+        val objStart = stripped.indexOf('{')
+        if (objStart > 0) {
+            try {
+                val recovered = JSONTokener(stripped.substring(objStart)).nextValue()
+                if (recovered is JSONObject) return recovered
+            } catch (_: Exception) {}
+        }
+        return direct
     }
 
     private fun parseJsonObjectSafe(rawText: String): JSONObject? {
@@ -1244,6 +1675,7 @@ open class LongbridgeDataProvider @JvmOverloads constructor(
     }
 
     companion object {
+        private const val TAG_LB = "LongbridgeDataProvider"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private val BENCHMARK_INDICES = listOf(

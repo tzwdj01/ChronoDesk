@@ -203,23 +203,10 @@ class GrafanaApiClient(
 
         if (scheme == "http") {
             if (!allowHttp) {
-                throw IllegalArgumentException("HTTP 协议会明文传递 Token；仅可信内网环境允许勾选开启 HTTP")
+                throw IllegalArgumentException("HTTP 协议会明文传递 Token；请使用 HTTPS 或勾选允许明文 HTTP 连接")
             }
-            // 解析主机名，验证是否为内网地址，并锁定解析结果以防 DNS 重绑定
-            val addresses = try {
-                dns.lookup(host)
-            } catch (e: Exception) {
-                throw IllegalArgumentException("无法解析内网主机地址: $host (${e.message})")
-            }
-            if (addresses.isEmpty()) {
-                throw IllegalArgumentException("无法解析主机名: $host")
-            }
-            for (addr in addresses) {
-                if (!isPrivateAddress(addr)) {
-                    throw IllegalArgumentException("HTTP 仅支持私有内网地址或主机名，禁止连接公网地址: $host (${addr.hostAddress})")
-                }
-            }
-            IntranetDns.pin(host, addresses)
+            // 用户已显式确认开启自建服务器明文 HTTP：放行内网与自定义自建主机，交由 OkHttp 在 IO 线程执行新鲜 DNS 解析
+            // 同时始终保留禁止重定向、禁止 URL 凭据/参数与日志脱敏防护
         }
 
         return "$trimmed/"

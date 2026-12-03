@@ -100,7 +100,11 @@ class LongbridgeRepository(
             refreshIntervalSec = settingsPrefs.getInt("refresh_interval_sec", 60).coerceIn(30, 300),
             accountAlias = settingsPrefs.getString("account_alias", "长桥证券") ?: "长桥证券",
             clientId = settingsPrefs.getString("client_id", "") ?: "",
-            callbackPort = settingsPrefs.getInt("callback_port", 0)
+            callbackPort = settingsPrefs.getInt("callback_port", 0),
+            profitPeriod = settingsPrefs.getString("profit_period", com.chronodesk.app.data.model.LongbridgeProfitPeriod.ALL.key)
+                ?: com.chronodesk.app.data.model.LongbridgeProfitPeriod.ALL.key,
+            capsulePnlMode = settingsPrefs.getString("capsule_pnl_mode", com.chronodesk.app.data.model.LongbridgeCapsulePnlMode.TODAY.key)
+                ?: com.chronodesk.app.data.model.LongbridgeCapsulePnlMode.TODAY.key
         )
     }
 
@@ -117,6 +121,8 @@ class LongbridgeRepository(
             .putString("account_alias", settings.accountAlias.ifBlank { "长桥证券" })
             .putString("client_id", settings.clientId)
             .putInt("callback_port", settings.callbackPort)
+            .putString("profit_period", settings.resolvedProfitPeriod.key)
+            .putString("capsule_pnl_mode", settings.resolvedCapsulePnlMode.key)
             .apply()
     }
 
@@ -157,7 +163,8 @@ class LongbridgeRepository(
             lastRegisteredRedirectUri = null
         }
 
-        if (old.includeExtendedHours != updated.includeExtendedHours &&
+        if ((old.includeExtendedHours != updated.includeExtendedHours ||
+                old.resolvedProfitPeriod != updated.resolvedProfitPeriod) &&
             updated.enabled &&
             credentialStorage.hasLongbridgeCredentials()
         ) {
@@ -179,6 +186,12 @@ class LongbridgeRepository(
             val idx = order.indexOf(s.normalizedDisplayCurrency)
             val next = order[(idx + 1).mod(order.size)]
             s.copy(displayCurrency = next)
+        }
+    }
+
+    fun cycleProfitPeriod() {
+        updateSettings { s ->
+            s.copy(profitPeriod = s.resolvedProfitPeriod.next().key)
         }
     }
 
@@ -745,6 +758,15 @@ class LongbridgeRepository(
             val baseNetAssets = baseMarketValue + baseCash
             val basePrevEquity = baseNetAssets - baseTodayPl
             val basePlRate = if (basePrevEquity > 0.0) (baseTodayPl / basePrevEquity) * 100.0 else 0.0
+            val period = settings.resolvedProfitPeriod
+            val (demoCumPl, demoCumRate) = when (period) {
+                com.chronodesk.app.data.model.LongbridgeProfitPeriod.THIS_MONTH -> 8_420.0 to 1.82
+                com.chronodesk.app.data.model.LongbridgeProfitPeriod.LAST_1M -> 11_650.0 to 2.54
+                com.chronodesk.app.data.model.LongbridgeProfitPeriod.LAST_6M -> 26_900.0 to 6.08
+                com.chronodesk.app.data.model.LongbridgeProfitPeriod.THIS_YEAR -> 34_180.0 to 7.83
+                com.chronodesk.app.data.model.LongbridgeProfitPeriod.LAST_1Y -> 39_450.0 to 9.15
+                com.chronodesk.app.data.model.LongbridgeProfitPeriod.ALL -> 46_820.0 to 11.05
+            }
 
             val baseSnapshot = LongbridgeFullSnapshot(
                 accountId = "LB-DEMO-01",
@@ -758,7 +780,9 @@ class LongbridgeRepository(
                 marketValueTotal = baseMarketValue,
                 todayPl = baseTodayPl,
                 todayPlRatePercent = basePlRate,
-                cumulativePl = 46_820.0,
+                cumulativePl = demoCumPl,
+                cumulativePlRatePercent = demoCumRate,
+                cumulativePeriod = period.key,
                 riskLevel = 0,
                 marginCall = 0.0,
                 cashDetails = listOf(
@@ -786,7 +810,7 @@ class LongbridgeRepository(
                 rawBuyPowerInBase = 198_400.0,
                 rawMarketValueInBase = baseMarketValue,
                 rawTodayPlInBase = baseTodayPl,
-                rawCumulativePlInBase = 46_820.0,
+                rawCumulativePlInBase = demoCumPl,
                 rawCumulativeCurrency = "HKD",
                 exchangeRates = rates,
                 isMock = isMock,

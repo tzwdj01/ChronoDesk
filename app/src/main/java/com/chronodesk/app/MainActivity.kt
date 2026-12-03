@@ -5,7 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
@@ -30,7 +32,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import com.chronodesk.app.ui.adaptive.HingePosture
 import com.chronodesk.app.ui.clock.ClockScreen
 import com.chronodesk.app.ui.clock.ClockViewModel
 import com.chronodesk.app.ui.theme.ChronoDeskTheme
@@ -51,7 +58,11 @@ data class DebugNavCommand(
     val providerOrder: String? = null,
     val richPreview: Boolean? = null,
     val themeMode: String? = null,
-    val controlsVisible: Boolean? = null
+    val controlsVisible: Boolean? = null,
+    val lbPeriod: String? = null,
+    val lbCapsuleMode: String? = null,
+    val orientationMode: String? = null,
+    val simulateTabletop: Boolean? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +70,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: ClockViewModel by viewModels()
     private var isCharging by mutableStateOf(false)
     private var debugNavCommand by mutableStateOf(DebugNavCommand())
+    private var hingePosture by mutableStateOf(HingePosture())
 
     private fun handleDebugIntent(intent: Intent?) {
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
@@ -72,9 +84,14 @@ class MainActivity : ComponentActivity() {
         val richPreview = intent.getStringExtra("debug_rich_preview")?.toBooleanStrictOrNull()
         val themeMode = intent.getStringExtra("debug_theme")
         val controlsVisible = intent.getStringExtra("debug_controls")?.toBooleanStrictOrNull()
+        val lbPeriod = intent.getStringExtra("debug_lb_period")
+        val lbCapsuleMode = intent.getStringExtra("debug_lb_capsule_mode")
+        val orientationMode = intent.getStringExtra("debug_orientation")
+        val simulateTabletop = intent.getStringExtra("debug_tabletop")?.toBooleanStrictOrNull()
         if (page != null || tab != null || mock != null || lbPreview != null ||
             displayMode != null || providerOrder != null || richPreview != null ||
-            themeMode != null || controlsVisible != null
+            themeMode != null || controlsVisible != null || lbPeriod != null ||
+            lbCapsuleMode != null || orientationMode != null || simulateTabletop != null
         ) {
             debugNavCommand = DebugNavCommand(
                 tick = debugNavCommand.tick + 1,
@@ -86,7 +103,11 @@ class MainActivity : ComponentActivity() {
                 providerOrder = providerOrder,
                 richPreview = richPreview,
                 themeMode = themeMode,
-                controlsVisible = controlsVisible
+                controlsVisible = controlsVisible,
+                lbPeriod = lbPeriod,
+                lbCapsuleMode = lbCapsuleMode,
+                orientationMode = orientationMode,
+                simulateTabletop = simulateTabletop
             )
         }
     }
@@ -163,12 +184,46 @@ class MainActivity : ComponentActivity() {
         // 沉浸式全屏与隐藏系统栏（轻触边缘可呼出）
         applyFullScreenImmersive()
 
+        // 实时监听折叠屏铰链姿态（vivo X Fold3 等展开 / 半折悬停 Tabletop 模式）
+        lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
+                    WindowInfoTracker.getOrCreate(this@MainActivity)
+                        .windowLayoutInfo(this@MainActivity)
+                        .collect { layoutInfo ->
+                            val fold = layoutInfo.displayFeatures
+                                .filterIsInstance<FoldingFeature>()
+                                .firstOrNull()
+                            hingePosture = if (fold != null && fold.state == FoldingFeature.State.HALF_OPENED) {
+                                HingePosture(
+                                    isHalfOpenedHorizontal = fold.orientation == FoldingFeature.Orientation.HORIZONTAL,
+                                    isHalfOpenedVertical = fold.orientation == FoldingFeature.Orientation.VERTICAL,
+                                    hingeBoundsTopPx = fold.bounds.top,
+                                    hingeBoundsBottomPx = fold.bounds.bottom,
+                                    hingeBoundsLeftPx = fold.bounds.left,
+                                    hingeBoundsRightPx = fold.bounds.right
+                                )
+                            } else {
+                                HingePosture()
+                            }
+                        }
+                } catch (_: Exception) {
+                    hingePosture = HingePosture()
+                }
+            }
+        }
+
         // 剥离冷启动强制权限申请：未配置定位前直接按默认城市（北京）拉取天气，不弹窗
 
         setContent {
             val settings by viewModel.settings.collectAsState()
             val isNightMode by viewModel.isNightMode.collectAsState()
             val timeState by viewModel.timeState.collectAsState()
+
+            // 动态响应屏幕方向策略（自动跟随旋转 / 锁定横屏 / 锁定竖屏）
+            LaunchedEffect(settings.orientationMode) {
+                applyOrientationPolicy(settings.normalizedOrientationMode)
+            }
 
             // 动态响应屏幕常亮策略、充电状态与夜间时段
             LaunchedEffect(
@@ -200,11 +255,28 @@ class MainActivity : ComponentActivity() {
                     ClockScreen(
                         viewModel = viewModel,
                         debugNavCommand = debugNavCommand,
+                        hingePosture = hingePosture,
                         onRequestLocationPermission = { requestLocationPermissionExplicitly() }
                     )
                 }
             }
         }
+    }
+
+    private fun applyOrientationPolicy(mode: String) {
+        val target = when (mode) {
+            "LANDSCAPE" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "PORTRAIT" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        }
+        if (requestedOrientation != target) {
+            requestedOrientation = target
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyFullScreenImmersive()
     }
 
     override fun onStart() {
@@ -253,6 +325,15 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     private fun applyFullScreenImmersive() {
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.systemBarsBehavior =

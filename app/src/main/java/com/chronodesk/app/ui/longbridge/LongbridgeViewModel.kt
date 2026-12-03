@@ -51,6 +51,10 @@ class LongbridgeViewModel(application: Application) : AndroidViewModel(applicati
         repository.cycleDisplayCurrency()
     }
 
+    fun cycleProfitPeriod() {
+        repository.cycleProfitPeriod()
+    }
+
     fun refreshNow() {
         viewModelScope.launch {
             repository.refresh(force = true)

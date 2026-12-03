@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -85,6 +88,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import com.chronodesk.app.ui.adaptive.ChronoScreenFormFactor
+import com.chronodesk.app.ui.adaptive.HingePosture
+import com.chronodesk.app.ui.adaptive.LocalChronoWindowLayout
+import com.chronodesk.app.ui.adaptive.resolveChronoWindowLayout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -152,12 +160,11 @@ private enum class ChronoPage(val label: String) {
 fun ClockScreen(
     viewModel: ClockViewModel,
     debugNavCommand: com.chronodesk.app.DebugNavCommand = com.chronodesk.app.DebugNavCommand(),
+    hingePosture: HingePosture = HingePosture(),
     onRequestLocationPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val timeState by viewModel.timeState.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -180,6 +187,7 @@ fun ClockScreen(
     val longbridgeSnapshot by longbridgeViewModel.snapshot.collectAsState()
 
     var debugRichPreview by remember { mutableStateOf(false) }
+    var debugSimulateTabletop by remember { mutableStateOf(false) }
 
     val previewBundle = remember(debugRichPreview) {
         if (debugRichPreview) buildDebugRichPreviewQuota() else null
@@ -320,6 +328,11 @@ fun ClockScreen(
                     else -> nextSettings
                 }
             }
+            debugNavCommand.orientationMode?.let { om ->
+                nextSettings = nextSettings.copy(
+                    orientationMode = com.chronodesk.app.data.model.ClockSettings(orientationMode = om).normalizedOrientationMode
+                )
+            }
             if (nextSettings != settings) {
                 viewModel.updateSettings(nextSettings)
             }
@@ -333,9 +346,28 @@ fun ClockScreen(
             debugNavCommand.richPreview?.let { rp ->
                 debugRichPreview = rp
             }
+            debugNavCommand.simulateTabletop?.let { st ->
+                debugSimulateTabletop = st
+            }
             debugNavCommand.previewLongbridge?.let { previewLb ->
                 if (longbridgeSettings.enabled != previewLb) {
                     longbridgeViewModel.updateSettings { it.copy(enabled = previewLb, showOnHome = true) }
+                }
+            }
+            if (debugNavCommand.lbPeriod != null || debugNavCommand.lbCapsuleMode != null) {
+                longbridgeViewModel.updateSettings { cur ->
+                    var updated = cur
+                    debugNavCommand.lbPeriod?.let { p ->
+                        updated = updated.copy(
+                            profitPeriod = com.chronodesk.app.data.model.LongbridgeProfitPeriod.fromKey(p).key
+                        )
+                    }
+                    debugNavCommand.lbCapsuleMode?.let { m ->
+                        updated = updated.copy(
+                            capsulePnlMode = com.chronodesk.app.data.model.LongbridgeCapsulePnlMode.fromKey(m).key
+                        )
+                    }
+                    updated
                 }
             }
             debugNavCommand.settingsTab?.let { tabStr ->
@@ -477,8 +509,10 @@ fun ClockScreen(
 
     // 主题色彩体系自适应
     val bgColor = theme.bg
+    val density = LocalDensity.current
+    val cutoutTopPx = WindowInsets.displayCutout.getTop(density)
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
@@ -492,12 +526,7 @@ fun ClockScreen(
                 IntOffset(burnInShift.first.roundToInt(), burnInShift.second.roundToInt())
             }
     ) {
-        val screenHeight = maxHeight
-        val isCompactHeight = screenHeight < 380.dp
-        val containerWidthDp = maxWidth.value
-        val containerHeightDp = maxHeight.value
-
-        // 背景绘制：日间水墨写意山水（全水墨纯灰阶 / 彩色暖宣）或夜间赛博深空微光流线
+        // 背景绘制：日间水墨写意山水（全水墨纯灰阶 / 彩色暖宣）或夜间赛博深空微光流线，全出血铺满至挖孔外缘
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -541,7 +570,43 @@ fun ClockScreen(
             }
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        // 前景容器应用挖孔安全区避让（外屏顶部居中 29dp / 内屏右上 32dp 挖孔均自动避开）
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .displayCutoutPadding()
+        ) {
+            val containerWidthDp = maxWidth.value
+            val containerHeightDp = maxHeight.value
+            val effectiveHinge = if (debugSimulateTabletop && minOf(containerWidthDp, containerHeightDp) >= 520f) {
+                val midPx = (containerHeightDp * density.density * 0.47f).roundToInt()
+                HingePosture(
+                    isHalfOpenedHorizontal = true,
+                    hingeBoundsTopPx = midPx + cutoutTopPx,
+                    hingeBoundsBottomPx = midPx + cutoutTopPx + (18f * density.density).roundToInt()
+                )
+            } else {
+                hingePosture
+            }
+            val adjustedHinge = if (effectiveHinge.isHalfOpenedHorizontal && effectiveHinge.hingeBoundsTopPx > 0) {
+                effectiveHinge.copy(
+                    hingeBoundsTopPx = (effectiveHinge.hingeBoundsTopPx - cutoutTopPx).coerceAtLeast(1),
+                    hingeBoundsBottomPx = (effectiveHinge.hingeBoundsBottomPx - cutoutTopPx).coerceAtLeast(1)
+                )
+            } else {
+                effectiveHinge
+            }
+            val windowLayout = remember(containerWidthDp, containerHeightDp, adjustedHinge, density.density) {
+                resolveChronoWindowLayout(
+                    widthDp = containerWidthDp,
+                    heightDp = containerHeightDp,
+                    hingePosture = adjustedHinge,
+                    density = density.density
+                )
+            }
+            val isCompactHeight = windowLayout.isCompactHeight
+
+            CompositionLocalProvider(LocalChronoWindowLayout provides windowLayout) {
             // ================= 底层主体：HorizontalPager 多页滑屏铺满画布，最大化空间利用率 =================
             HorizontalPager(
                 state = pagerState,
@@ -558,7 +623,8 @@ fun ClockScreen(
                         ?: displayTeslaSettings.carName.takeIf { it.isNotBlank() && it.length <= 12 }
                         ?: "Tesla"
 
-                    if (isLandscape) {
+                    when (windowLayout.formFactor) {
+                    ChronoScreenFormFactor.COMPACT_LANDSCAPE -> {
                         val effectiveWidthPercent = if (isCompactHeight && containerWidthDp < 700f && settings.quotaWidthPercent == 38) {
                             42
                         } else {
@@ -825,37 +891,356 @@ fun ClockScreen(
                                 )
                             }
                         }
-                    } else {
-                        // 竖屏备用自适应
+                    }
+
+                    ChronoScreenFormFactor.INNER_SQUARE,
+                    ChronoScreenFormFactor.TABLETOP -> {
+                        // 折叠屏内屏（如 vivo X Fold3 677×763dp / 763×677dp）与半折悬停态：上下黄金分区「桌面仪表台」
+                        val isTabletop = windowLayout.isTabletop
+                        val innerHPad = 24.dp
+                        val innerAvailWidthDp = (containerWidthDp - 48f).coerceAtLeast(320f)
+                        val topPaneTargetHeightDp = if (isTabletop && windowLayout.topPaneHeightDp != null) {
+                            (windowLayout.topPaneHeightDp - 12f).coerceAtLeast(220f)
+                        } else {
+                            (containerHeightDp - 40f) * 0.47f
+                        }
+                        val reservedTopContentDp = if (hasSecondCapsuleRow) 128f else 84f
+                        val innerMaxClockHeightDp = (topPaneTargetHeightDp - reservedTopContentDp).coerceAtLeast(108f)
+                        val innerClockScale = (settings.clockScale * 1.18f).coerceIn(0.65f, 1.8f)
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = innerHPad,
+                                    end = innerHPad,
+                                    top = if (isTabletop) 8.dp else 12.dp,
+                                    bottom = 26.dp
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            // 上半区：居中超大翻牌时钟 + 日期农历 + 齐宽天气/特斯拉/长桥胶囊（悬停态完整贴合上屏）
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (isTabletop && windowLayout.topPaneHeightDp != null) {
+                                            Modifier.height((windowLayout.topPaneHeightDp - 8f).coerceAtLeast(220f).dp)
+                                        } else {
+                                            Modifier.weight(0.47f)
+                                        }
+                                    ),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                settings.clockOffsetX.roundToInt(),
+                                                settings.clockOffsetY.roundToInt()
+                                            )
+                                        }
+                                        .then(
+                                            if (areControlsVisible) {
+                                                Modifier.pointerInput(settings.clockScale, settings.clockOffsetX, settings.clockOffsetY) {
+                                                    detectTransformGestures { _, pan, zoom, _ ->
+                                                        val newScale = (settings.clockScale * zoom).coerceIn(0.6f, 1.8f)
+                                                        val newX = (settings.clockOffsetX + pan.x).coerceIn(-250f, 250f)
+                                                        val newY = (settings.clockOffsetY + pan.y).coerceIn(-180f, 180f)
+                                                        viewModel.updateSettings(
+                                                            settings.copy(
+                                                                clockScale = newScale,
+                                                                clockOffsetX = newX,
+                                                                clockOffsetY = newY
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            } else Modifier
+                                        )
+                                ) {
+                                    LargeFlipClockDisplay(
+                                        hour = timeState.hour,
+                                        minute = timeState.minute,
+                                        second = if (settings.showSeconds) timeState.second else null,
+                                        isNightMode = isNightMode,
+                                        isCompact = false,
+                                        scale = innerClockScale,
+                                        maxWidthDp = innerAvailWidthDp - 8f,
+                                        maxHeightDp = innerMaxClockHeightDp,
+                                        onClick = toggleControlsVisibility,
+                                        onToggleSeconds = {
+                                            val newState = viewModel.toggleShowSeconds()
+                                            val tip = if (newState) "已开启秒钟显示" else "已隐藏秒钟（可在设置中重新开启）"
+                                            Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(if (isTabletop) 12.dp else 18.dp))
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = timeState.dateString,
+                                        color = theme.primaryText,
+                                        fontSize = 16.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(text = "·", color = theme.mutedText, fontSize = 14.sp)
+                                    Text(
+                                        text = timeState.dayOfWeek,
+                                        color = if (isNightMode) TechCyan else theme.primaryText,
+                                        fontSize = 16.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(text = "·", color = theme.mutedText, fontSize = 14.sp)
+                                    Text(
+                                        text = timeState.lunarDateString,
+                                        color = theme.secondaryText,
+                                        fontSize = 15.5.sp
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(if (isTabletop) 8.dp else 12.dp))
+
+                                val capsuleMaxW = minOf(innerAvailWidthDp, 640f).dp
+                                if (!hasSecondCapsuleRow) {
+                                    MultiCityWeatherCapsule(
+                                        weatherList = displayWeatherList,
+                                        isNightMode = isNightMode,
+                                        isCompact = false,
+                                        onCardClick = {
+                                            settingsInitialTab = SettingsTab.WEATHER
+                                            showSettingsDialog = true
+                                        }
+                                    )
+                                } else {
+                                    AlignedWeatherAndAssetCapsules(
+                                        isCompact = false,
+                                        modifier = Modifier.widthIn(max = capsuleMaxW),
+                                        weatherContent = {
+                                            MultiCityWeatherCapsule(
+                                                weatherList = displayWeatherList,
+                                                isNightMode = isNightMode,
+                                                isCompact = false,
+                                                onCardClick = {
+                                                    settingsInitialTab = SettingsTab.WEATHER
+                                                    showSettingsDialog = true
+                                                }
+                                            )
+                                        },
+                                        bottomCapsules = {
+                                            if (showHomeTesla) {
+                                                HomeTeslaCapsule(
+                                                    vehicleLabel = teslaDisplayLabel,
+                                                    batteryLevel = displayTeslaSnapshot.snapshot.batteryLevel,
+                                                    ratedRangeKm = displayTeslaSnapshot.snapshot.ratedBatteryRangeKm,
+                                                    isCharging = displayTeslaSnapshot.state.isCharging,
+                                                    chargerPowerKw = displayTeslaSnapshot.charging.chargerPower,
+                                                    isNightMode = isNightMode,
+                                                    isCompact = false,
+                                                    onClick = {
+                                                        coroutineScope.launch {
+                                                            val teslaIdx = pages.indexOf(ChronoPage.TESLA)
+                                                            if (teslaIdx >= 0) pagerState.animateScrollToPage(teslaIdx)
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                            if (showHomeLongbridge) {
+                                                HomeLongbridgeCapsule(
+                                                    settings = displayLongbridgeSettings,
+                                                    snapshot = displayLongbridgeSnapshot,
+                                                    isNightMode = isNightMode,
+                                                    isCompact = false,
+                                                    onClick = {
+                                                        if (!longbridgeViewModel.hasCredentials() && !settings.useMockData && !debugRichPreview) {
+                                                            settingsInitialTab = SettingsTab.PORTFOLIO
+                                                            showSettingsDialog = true
+                                                        } else {
+                                                            val lbIdx = pages.indexOf(ChronoPage.LONGBRIDGE)
+                                                            if (lbIdx >= 0) {
+                                                                coroutineScope.launch { pagerState.animateScrollToPage(lbIdx) }
+                                                            } else {
+                                                                settingsInitialTab = SettingsTab.PORTFOLIO
+                                                                showSettingsDialog = true
+                                                            }
+                                                        }
+                                                    },
+                                                    onRefreshClick = {
+                                                        longbridgeViewModel.refreshNow()
+                                                        Toast.makeText(context, "正在刷新长桥盈亏…", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            // 铰链折痕避让呼吸带（半折悬停时精准避让物理铰链区）
+                            if (isTabletop) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(windowLayout.hingeGapDp.coerceAtLeast(16f).dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.32f)
+                                            .height(1.dp)
+                                            .background(theme.border.copy(alpha = 0.45f))
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.height(14.dp))
+                            }
+
+                            // 下半区：宽幅多列 AI 额度监控网格（天然充分利用 677~763dp 宽大画布）
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(if (isTabletop) 1f else 0.53f),
+                                verticalArrangement = if (isTabletop) Arrangement.Top else Arrangement.Center
+                            ) {
+                                MultiAccountQuotaSection(
+                                    accounts = displayAccounts,
+                                    snapshots = displaySnapshots,
+                                    loadingMap = loadingMap,
+                                    isRefreshingAll = isRefreshingAll,
+                                    nightModeOption = settings.nightModeOption,
+                                    isNightMode = isNightMode,
+                                    areControlsVisible = areControlsVisible,
+                                    isCompact = false,
+                                    isMockMode = settings.useMockData,
+                                    refreshIntervalMinutes = settings.autoRefreshIntervalMinutes,
+                                    cardDensity = settings.quotaCardDensity,
+                                    quotaDisplayMode = settings.quotaDisplayMode,
+                                    providerOrder = settings.orderedProviders(),
+                                    enableScroll = true,
+                                    wideTwoColumnGrid = true,
+                                    onAddAccount = {
+                                        settingsInitialTab = SettingsTab.ACCOUNTS
+                                        settingsInitialAccountId = null
+                                        showSettingsDialog = true
+                                    },
+                                    onRefreshAccount = { id ->
+                                        revealControls()
+                                        viewModel.refreshAccount(id)
+                                    },
+                                    onDeleteAccount = { id ->
+                                        revealControls()
+                                        val acc = accounts.find { it.id == id }
+                                        if (acc?.modelProvider == "DEEPSEEK") {
+                                            viewModel.removeDeepSeekAccount(id)
+                                        } else if (acc?.modelProvider == "ANTIGRAVITY") {
+                                            viewModel.removeAntigravityAccount(id)
+                                        } else {
+                                            viewModel.removeAccountById(id)
+                                        }
+                                    },
+                                    onAccountClick = { acc ->
+                                        settingsInitialTab = SettingsTab.ACCOUNTS
+                                        settingsInitialAccountId = acc.id
+                                        showSettingsDialog = true
+                                    },
+                                    onRevealControls = revealControls,
+                                    onRefreshAll = {
+                                        revealControls()
+                                        viewModel.refreshAll()
+                                    },
+                                    onToggleNightMode = {
+                                        revealControls()
+                                        viewModel.toggleNightMode()
+                                    },
+                                    onSettingsClick = {
+                                        settingsInitialTab = SettingsTab.ACCOUNTS
+                                        settingsInitialAccountId = null
+                                        showSettingsDialog = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    ChronoScreenFormFactor.OUTER_PORTRAIT -> {
+                        // 折叠屏外屏竖握（361×846dp）与直板机竖屏：单手精炼竖排看板
+                        val isNarrowOuter = windowLayout.isCompactWidth
+                        val outerPad = if (isNarrowOuter) 12.dp else 16.dp
+                        val availW = (containerWidthDp - if (isNarrowOuter) 24f else 32f).coerceAtLeast(160f)
+
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(start = 16.dp, end = 16.dp, top = 52.dp, bottom = 24.dp),
+                                .padding(
+                                    start = outerPad,
+                                    end = outerPad,
+                                    top = if (isNarrowOuter) 12.dp else 20.dp,
+                                    bottom = 36.dp
+                                ),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (isNarrowOuter) 11.dp else 14.dp)
                         ) {
                             LargeFlipClockDisplay(
                                 hour = timeState.hour,
                                 minute = timeState.minute,
                                 second = if (settings.showSeconds) timeState.second else null,
                                 isNightMode = isNightMode,
-                                isCompact = false,
+                                isCompact = isNarrowOuter,
                                 scale = settings.clockScale,
-                                maxWidthDp = (containerWidthDp - 32f).coerceAtLeast(160f)
+                                maxWidthDp = availW,
+                                maxHeightDp = if (isNarrowOuter) 146f else 172f,
+                                onClick = toggleControlsVisibility,
+                                onToggleSeconds = {
+                                    val newState = viewModel.toggleShowSeconds()
+                                    val tip = if (newState) "已开启秒钟显示" else "已隐藏秒钟（可在设置中重新开启）"
+                                    Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                                }
                             )
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(text = timeState.dateString, color = theme.primaryText, fontSize = 15.sp)
-                                Text(text = timeState.dayOfWeek, color = if (isNightMode) TechCyan else theme.primaryText, fontSize = 15.sp)
-                                Text(text = "·", color = theme.mutedText)
-                                Text(text = timeState.lunarDateString, color = theme.secondaryText, fontSize = 15.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = timeState.dateString,
+                                    color = theme.primaryText,
+                                    fontSize = if (isNarrowOuter) 13.5.sp else 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(text = "·", color = theme.mutedText, fontSize = 12.sp)
+                                Text(
+                                    text = timeState.dayOfWeek,
+                                    color = if (isNightMode) TechCyan else theme.primaryText,
+                                    fontSize = if (isNarrowOuter) 13.5.sp else 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(text = "·", color = theme.mutedText, fontSize = 12.sp)
+                                Text(
+                                    text = timeState.lunarDateString,
+                                    color = theme.secondaryText,
+                                    fontSize = if (isNarrowOuter) 13.sp else 14.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
 
                             if (!hasSecondCapsuleRow) {
                                 MultiCityWeatherCapsule(
                                     weatherList = displayWeatherList,
                                     isNightMode = isNightMode,
+                                    isCompact = isNarrowOuter,
                                     onCardClick = {
                                         settingsInitialTab = SettingsTab.WEATHER
                                         showSettingsDialog = true
@@ -863,12 +1248,13 @@ fun ClockScreen(
                                 )
                             } else {
                                 AlignedWeatherAndAssetCapsules(
-                                    isCompact = false,
-                                    modifier = Modifier.widthIn(max = (containerWidthDp - 32f).coerceAtLeast(160f).dp),
+                                    isCompact = isNarrowOuter,
+                                    modifier = Modifier.widthIn(max = availW.dp),
                                     weatherContent = {
                                         MultiCityWeatherCapsule(
                                             weatherList = displayWeatherList,
                                             isNightMode = isNightMode,
+                                            isCompact = isNarrowOuter,
                                             onCardClick = {
                                                 settingsInitialTab = SettingsTab.WEATHER
                                                 showSettingsDialog = true
@@ -884,7 +1270,7 @@ fun ClockScreen(
                                                 isCharging = displayTeslaSnapshot.state.isCharging,
                                                 chargerPowerKw = displayTeslaSnapshot.charging.chargerPower,
                                                 isNightMode = isNightMode,
-                                                isCompact = false,
+                                                isCompact = isNarrowOuter,
                                                 onClick = {
                                                     coroutineScope.launch {
                                                         val teslaIdx = pages.indexOf(ChronoPage.TESLA)
@@ -898,7 +1284,7 @@ fun ClockScreen(
                                                 settings = displayLongbridgeSettings,
                                                 snapshot = displayLongbridgeSnapshot,
                                                 isNightMode = isNightMode,
-                                                isCompact = false,
+                                                isCompact = isNarrowOuter,
                                                 onClick = {
                                                     if (!longbridgeViewModel.hasCredentials() && !settings.useMockData && !debugRichPreview) {
                                                         settingsInitialTab = SettingsTab.PORTFOLIO
@@ -931,11 +1317,14 @@ fun ClockScreen(
                                 nightModeOption = settings.nightModeOption,
                                 isNightMode = isNightMode,
                                 areControlsVisible = areControlsVisible,
+                                isCompact = isNarrowOuter,
                                 isMockMode = settings.useMockData,
                                 refreshIntervalMinutes = settings.autoRefreshIntervalMinutes,
+                                cardDensity = settings.quotaCardDensity,
                                 quotaDisplayMode = settings.quotaDisplayMode,
                                 providerOrder = settings.orderedProviders(),
                                 enableScroll = false,
+                                wideTwoColumnGrid = false,
                                 onAddAccount = {
                                     settingsInitialTab = SettingsTab.ACCOUNTS
                                     settingsInitialAccountId = null
@@ -951,9 +1340,21 @@ fun ClockScreen(
                                     revealControls()
                                     viewModel.refreshAccount(id)
                                 },
+                                onDeleteAccount = { id ->
+                                    revealControls()
+                                    val acc = accounts.find { it.id == id }
+                                    if (acc?.modelProvider == "DEEPSEEK") {
+                                        viewModel.removeDeepSeekAccount(id)
+                                    } else if (acc?.modelProvider == "ANTIGRAVITY") {
+                                        viewModel.removeAntigravityAccount(id)
+                                    } else {
+                                        viewModel.removeAccountById(id)
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+                    }
                     }
                     }
 
@@ -1045,6 +1446,7 @@ fun ClockScreen(
                             },
                             onTogglePrivacy = { longbridgeViewModel.togglePrivacyMask() },
                             onCycleCurrency = { longbridgeViewModel.cycleDisplayCurrency() },
+                            onCycleProfitPeriod = { longbridgeViewModel.cycleProfitPeriod() },
                             onToggleColorScheme = {
                                 longbridgeViewModel.updateSettings { s ->
                                     val next = if (s.isRedUpGreenDown) "GREEN_UP_RED_DOWN" else "RED_UP_GREEN_DOWN"
@@ -1072,7 +1474,7 @@ fun ClockScreen(
                     isPureInk = isPureInk,
                     hasCustomClockTransform = settings.clockScale != 1.0f || settings.clockOffsetX != 0f || settings.clockOffsetY != 0f,
                     accountCount = accounts.count { it.modelProvider in listOf("CHATGPT", "DEEPSEEK", "ANTIGRAVITY") },
-                    isCompact = isCompactHeight,
+                    isCompact = isCompactHeight || windowLayout.isCompactWidth,
                     onResetClock = {
                         revealControls()
                         viewModel.updateSettings(
@@ -1163,6 +1565,7 @@ fun ClockScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

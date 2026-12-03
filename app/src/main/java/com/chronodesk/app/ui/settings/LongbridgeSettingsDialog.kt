@@ -112,7 +112,7 @@ fun LongbridgeSettingsDialog(
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val isCompact = config.screenHeightDp < 420
-    val maxDialogHeight = (config.screenHeightDp * 0.90f).dp.coerceAtMost(580.dp)
+    val maxDialogHeight = (config.screenHeightDp * 0.90f).dp.coerceAtMost(700.dp)
 
     val currentSettings by viewModel.settings.collectAsState()
     val snapshot by viewModel.snapshot.collectAsState()
@@ -128,6 +128,8 @@ fun LongbridgeSettingsDialog(
     var region by remember { mutableStateOf(currentSettings.normalizedRegion) }
     var refreshIntervalSec by remember { mutableIntStateOf(currentSettings.refreshIntervalSec) }
     var accountAlias by remember { mutableStateOf(currentSettings.accountAlias) }
+    var profitPeriod by remember { mutableStateOf(currentSettings.resolvedProfitPeriod.key) }
+    var capsulePnlMode by remember { mutableStateOf(currentSettings.resolvedCapsulePnlMode.key) }
 
     var showAuthModal by remember { mutableStateOf(false) }
 
@@ -349,8 +351,8 @@ fun LongbridgeSettingsDialog(
                     )
 
                     LongbridgeToggleRow(
-                        title = "首页并列显示「长桥证券」卡片",
-                        subtitle = "与 ChatGPT / DeepSeek / Antigravity 并列展示净资产、现金余额与当日盈亏",
+                        title = "首页在 Model 3 旁显示盈亏胶囊",
+                        subtitle = "与天气胶囊严格对齐，展示官方 Logo、周期字样及盈亏额/比例",
                         checked = showOnHome,
                         onCheckedChange = { showOnHome = it },
                         isNightMode = isNightMode,
@@ -358,6 +360,42 @@ fun LongbridgeSettingsDialog(
                         primaryText = primaryText,
                         secondaryText = secondaryText,
                         accentColor = accentColor
+                    )
+
+                    LongbridgeChipSelector(
+                        label = "首页胶囊盈亏内容",
+                        options = listOf(
+                            "TODAY" to "当日盈亏及比例",
+                            "CUMULATIVE" to "累计盈亏及比例"
+                        ),
+                        selected = capsulePnlMode,
+                        onSelect = { capsulePnlMode = it },
+                        isNightMode = isNightMode,
+                        innerBg = innerBg,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText,
+                        accentColor = accentColor,
+                        onAccentText = onAccentText
+                    )
+
+                    LongbridgeChipSelector(
+                        label = "累计盈亏统计周期",
+                        options = listOf(
+                            "THIS_MONTH" to "本月",
+                            "LAST_1M" to "近一月",
+                            "LAST_6M" to "近六月",
+                            "THIS_YEAR" to "本年",
+                            "LAST_1Y" to "近一年",
+                            "ALL" to "全部"
+                        ),
+                        selected = profitPeriod,
+                        onSelect = { profitPeriod = it },
+                        isNightMode = isNightMode,
+                        innerBg = innerBg,
+                        primaryText = primaryText,
+                        secondaryText = secondaryText,
+                        accentColor = accentColor,
+                        onAccentText = onAccentText
                     )
 
                     LongbridgeToggleRow(
@@ -509,7 +547,9 @@ fun LongbridgeSettingsDialog(
                                         privacyMaskAmounts = privacyMaskAmounts,
                                         region = region,
                                         refreshIntervalSec = refreshIntervalSec,
-                                        accountAlias = accountAlias.trim().ifBlank { "长桥证券" }
+                                        accountAlias = accountAlias.trim().ifBlank { "长桥证券" },
+                                        profitPeriod = profitPeriod,
+                                        capsulePnlMode = capsulePnlMode
                                     )
                                 }
                                 Toast.makeText(context, "长桥设置已保存", Toast.LENGTH_SHORT).show()

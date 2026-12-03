@@ -3,6 +3,8 @@ package com.chronodesk.app.data.model
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -11,6 +13,80 @@ enum class LongbridgeColorScheme {
     RED_UP_GREEN_DOWN,
     GREEN_UP_RED_DOWN
 }
+
+/**
+ * 长桥累计盈亏统计周期（默认 ALL 全部）
+ */
+enum class LongbridgeProfitPeriod(
+    val key: String,
+    val label: String,
+    val shortLabel: String
+) {
+    THIS_MONTH("THIS_MONTH", "本月", "本月"),
+    LAST_1M("LAST_1M", "近一月", "近1月"),
+    LAST_6M("LAST_6M", "近六月", "近6月"),
+    THIS_YEAR("THIS_YEAR", "本年", "本年"),
+    LAST_1Y("LAST_1Y", "近一年", "近1年"),
+    ALL("ALL", "全部", "全部");
+
+    fun next(): LongbridgeProfitPeriod {
+        val list = entries
+        return list[(ordinal + 1) % list.size]
+    }
+
+    /**
+     * 计算对应的 YYYY-MM-DD 区间；ALL 返回 null（优先不传日期以取开户以来全部，必要时可回退至 2018-01-01..today）
+     */
+    fun resolveDateRange(today: LocalDate = LocalDate.now()): Pair<String, String>? {
+        val fmt = DateTimeFormatter.ISO_LOCAL_DATE
+        val endStr = today.format(fmt)
+        val start = when (this) {
+            THIS_MONTH -> today.withDayOfMonth(1)
+            LAST_1M -> today.minusMonths(1)
+            LAST_6M -> today.minusMonths(6)
+            THIS_YEAR -> today.withDayOfYear(1)
+            LAST_1Y -> today.minusYears(1)
+            ALL -> return null
+        }
+        return start.format(fmt) to endStr
+    }
+
+    fun resolveAllTimeFallbackRange(today: LocalDate = LocalDate.now()): Pair<String, String> {
+        val fmt = DateTimeFormatter.ISO_LOCAL_DATE
+        return "2018-01-01" to today.format(fmt)
+    }
+
+    companion object {
+        fun fromKey(raw: String?): LongbridgeProfitPeriod {
+            val upper = raw?.trim()?.uppercase(Locale.US).orEmpty()
+            return entries.firstOrNull { it.key == upper } ?: ALL
+        }
+    }
+}
+
+/**
+ * 首页长桥胶囊盈亏展示模式
+ */
+enum class LongbridgeCapsulePnlMode(
+    val key: String,
+    val label: String
+) {
+    TODAY("TODAY", "当日盈亏及比例"),
+    CUMULATIVE("CUMULATIVE", "累计盈亏及比例");
+
+    companion object {
+        fun fromKey(raw: String?): LongbridgeCapsulePnlMode {
+            return if (raw.equals("CUMULATIVE", ignoreCase = true)) CUMULATIVE else TODAY
+        }
+    }
+}
+
+data class LongbridgeCapsulePnlDisplay(
+    val periodLabel: String,
+    val amount: Double?,
+    val formattedAmount: String,
+    val formattedRate: String
+)
 
 data class LongbridgeSettings(
     val enabled: Boolean = false,
@@ -23,7 +99,9 @@ data class LongbridgeSettings(
     val refreshIntervalSec: Int = 60,
     val accountAlias: String = "长桥证券",
     val clientId: String = "",
-    val callbackPort: Int = 0
+    val callbackPort: Int = 0,
+    val profitPeriod: String = LongbridgeProfitPeriod.ALL.key,
+    val capsulePnlMode: String = LongbridgeCapsulePnlMode.TODAY.key
 ) {
     val isRedUpGreenDown: Boolean
         get() = colorScheme != "GREEN_UP_RED_DOWN"
@@ -37,6 +115,18 @@ data class LongbridgeSettings(
 
     val normalizedRegion: String
         get() = if (region.equals("GLOBAL", ignoreCase = true)) "GLOBAL" else "CN"
+
+    val resolvedProfitPeriod: LongbridgeProfitPeriod
+        get() = LongbridgeProfitPeriod.fromKey(profitPeriod)
+
+    val resolvedCapsulePnlMode: LongbridgeCapsulePnlMode
+        get() = LongbridgeCapsulePnlMode.fromKey(capsulePnlMode)
+
+    val isCapsuleCumulativeMode: Boolean
+        get() = resolvedCapsulePnlMode == LongbridgeCapsulePnlMode.CUMULATIVE
+
+    val capsulePeriodShortLabel: String
+        get() = if (isCapsuleCumulativeMode) resolvedProfitPeriod.shortLabel else "当日"
 }
 
 data class LongbridgeRatePair(
@@ -131,6 +221,8 @@ data class LongbridgeFullSnapshot(
     val todayPl: Double? = null,
     val todayPlRatePercent: Double? = null,
     val cumulativePl: Double? = null,
+    val cumulativePlRatePercent: Double? = null,
+    val cumulativePeriod: String = LongbridgeProfitPeriod.ALL.key,
     val riskLevel: Int? = null,
     val marginCall: Double? = null,
     val cashDetails: List<LongbridgeCashItem> = emptyList(),
@@ -213,33 +305,62 @@ data class LongbridgeFullSnapshot(
 
     fun formattedTodayPl(masked: Boolean): String = formatSignedMoney(todayPl, displayCurrency, masked)
 
-    fun formattedCapsuleTodayPl(masked: Boolean, compact: Boolean = false): String {
+    fun formattedCapsulePl(value: Double?, masked: Boolean, compact: Boolean = false): String {
         val sym = currencySymbol(displayCurrency)
         if (masked) return "$sym****"
-        val value = todayPl ?: return "—"
-        if (!value.isFinite()) return "—"
-        if (compact) {
-            val absVal = abs(value)
-            val sign = when {
-                value > 0.004 -> "+"
-                value < -0.004 -> "-"
-                else -> ""
-            }
-            if (absVal >= 100_000.0) {
-                val df1 = DecimalFormat("#,##0.0", DecimalFormatSymbols(Locale.US))
-                return "$sign$sym${df1.format(absVal / 10_000.0)}万"
-            }
-            if (absVal >= 100.0) {
-                val df0 = DecimalFormat("#,##0", DecimalFormatSymbols(Locale.US))
-                return "$sign$sym${df0.format(absVal)}"
-            }
+        if (value == null || !value.isFinite()) return "—"
+        val absVal = abs(value)
+        val sign = when {
+            value > 0.004 -> "+"
+            value < -0.004 -> "-"
+            else -> ""
+        }
+        val wanThreshold = if (compact) 10_000.0 else 100_000.0
+        if (absVal >= wanThreshold) {
+            val df1 = DecimalFormat("#,##0.0", DecimalFormatSymbols(Locale.US))
+            return "$sign$sym${df1.format(absVal / 10_000.0)}万"
+        }
+        val intThreshold = if (compact) 100.0 else 1_000.0
+        if (absVal >= intThreshold) {
+            val df0 = DecimalFormat("#,##0", DecimalFormatSymbols(Locale.US))
+            return "$sign$sym${df0.format(absVal)}"
         }
         return formatSignedMoney(value, displayCurrency, masked = false)
     }
 
+    fun formattedCapsuleTodayPl(masked: Boolean, compact: Boolean = false): String =
+        formattedCapsulePl(todayPl, masked, compact)
+
+    fun formattedCapsuleCumulativePl(masked: Boolean, compact: Boolean = false): String =
+        formattedCapsulePl(cumulativePl, masked, compact)
+
     fun formattedCumulativePl(masked: Boolean): String = formatSignedMoney(cumulativePl, displayCurrency, masked)
 
     fun formattedTodayPlRate(): String = formatSignedPercent(todayPlRatePercent)
+
+    fun formattedCumulativePlRate(): String = formatSignedPercent(cumulativePlRatePercent)
+
+    fun resolveCapsulePnl(
+        settings: LongbridgeSettings,
+        compact: Boolean = false
+    ): LongbridgeCapsulePnlDisplay {
+        return if (settings.isCapsuleCumulativeMode) {
+            val periodLabel = settings.resolvedProfitPeriod.shortLabel
+            LongbridgeCapsulePnlDisplay(
+                periodLabel = periodLabel,
+                amount = cumulativePl,
+                formattedAmount = formattedCapsuleCumulativePl(settings.privacyMaskAmounts, compact),
+                formattedRate = formattedCumulativePlRate()
+            )
+        } else {
+            LongbridgeCapsulePnlDisplay(
+                periodLabel = "当日",
+                amount = todayPl,
+                formattedAmount = formattedCapsuleTodayPl(settings.privacyMaskAmounts, compact),
+                formattedRate = formattedTodayPlRate()
+            )
+        }
+    }
 
     fun positionTodayPlInDisplay(pos: LongbridgePositionItem): Double? {
         val raw = pos.todayPl ?: return null

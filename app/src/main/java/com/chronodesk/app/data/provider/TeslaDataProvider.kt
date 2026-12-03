@@ -21,6 +21,8 @@ import com.chronodesk.app.data.network.GrafanaFrameParser.getInt
 import com.chronodesk.app.data.network.GrafanaFrameParser.getString
 import com.chronodesk.app.data.network.GrafanaQueryBody
 import com.chronodesk.app.data.network.GrafanaQueryEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.io.IOException
 import java.time.ZoneId
@@ -48,8 +50,8 @@ class TeslaDataProvider(
         baseUrl: String,
         token: String,
         allowHttp: Boolean = false
-    ): Result<List<GrafanaDatasourceItem>> {
-        return try {
+    ): Result<List<GrafanaDatasourceItem>> = withContext(Dispatchers.IO) {
+        try {
             val service = apiClient.getService(baseUrl, allowHttp)
             val auth = "Bearer ${token.trim()}"
             val allSources = service.getDatasources(auth)
@@ -69,8 +71,8 @@ class TeslaDataProvider(
     suspend fun testConnectionAndDiscoverCars(
         settings: TeslaSettings,
         token: String
-    ): Result<List<TeslaVehicle>> {
-        return try {
+    ): Result<List<TeslaVehicle>> = withContext(Dispatchers.IO) {
+        try {
             val service = apiClient.getService(settings.baseUrl, settings.allowHttp)
             val auth = "Bearer ${token.trim()}"
 
@@ -144,10 +146,10 @@ class TeslaDataProvider(
         settings: TeslaSettings,
         token: String,
         lastSnapshot: TeslaFullSnapshot? = null
-    ): TeslaFullSnapshot {
+    ): TeslaFullSnapshot = withContext(Dispatchers.IO) {
         val carId = settings.carId
         if (carId <= 0) {
-            return TeslaFullSnapshot(
+            return@withContext TeslaFullSnapshot(
                 connectionState = TeslaConnectionState(
                     isConfigured = false,
                     errorMessage = "未指定有效车辆 ID"
@@ -216,7 +218,7 @@ class TeslaDataProvider(
             exteriorColor = exteriorColor
         )
 
-        return TeslaFullSnapshot(
+        TeslaFullSnapshot(
             car = carObj,
             state = vehicleState,
             snapshot = vehicleSnap,

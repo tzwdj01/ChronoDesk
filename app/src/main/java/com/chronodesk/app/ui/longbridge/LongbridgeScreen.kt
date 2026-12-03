@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,6 +89,7 @@ import com.chronodesk.app.ui.theme.PureInkBorder
 import com.chronodesk.app.ui.theme.PureInkTextPrimary
 import com.chronodesk.app.ui.theme.PureInkTextSecondary
 import com.chronodesk.app.ui.theme.resolveChronoPalette
+import com.chronodesk.app.ui.adaptive.LocalChronoWindowLayout
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -222,11 +224,15 @@ fun LongbridgeScreen(
     onOpenSettings: () -> Unit = {},
     onTogglePrivacy: () -> Unit = {},
     onCycleCurrency: () -> Unit = {},
+    onCycleProfitPeriod: () -> Unit = {},
     onToggleColorScheme: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isPureInk = !isNightMode && LocalPureInkMode.current
     val palette = remember(isNightMode, isPureInk) { LongbridgeCockpitPalette.from(isNightMode, isPureInk) }
+    val windowLayout = LocalChronoWindowLayout.current
+    val isPortraitStack = windowLayout.isPortraitStack
+    val isInnerDashboard = windowLayout.isInnerDashboard
     val masked = settings.privacyMaskAmounts
     val showLiveData = snapshot.hasValidAssetData || snapshot.isMock
 
@@ -235,10 +241,10 @@ fun LongbridgeScreen(
             .fillMaxSize()
             .background(palette.bg)
             .padding(
-                start = if (isCompact) 12.dp else 18.dp,
-                end = if (isCompact) 12.dp else 18.dp,
-                top = if (isCompact) 5.dp else 10.dp,
-                bottom = if (isCompact) 12.dp else 18.dp
+                start = if (isCompact || isPortraitStack) 12.dp else 18.dp,
+                end = if (isCompact || isPortraitStack) 12.dp else 18.dp,
+                top = if (isCompact || isPortraitStack) 5.dp else 10.dp,
+                bottom = if (isPortraitStack) 32.dp else if (isCompact) 12.dp else 22.dp
             )
     ) {
         LongbridgeCockpitTopBar(
@@ -247,8 +253,11 @@ fun LongbridgeScreen(
             currentTimeString = currentTimeString,
             palette = palette,
             isCompact = isCompact,
+            isPortraitStack = isPortraitStack,
+            isInnerDashboard = isInnerDashboard,
             onTogglePrivacy = onTogglePrivacy,
             onCycleCurrency = onCycleCurrency,
+            onCycleProfitPeriod = onCycleProfitPeriod,
             onToggleColorScheme = onToggleColorScheme,
             onRefresh = onRefresh,
             onOpenSettings = onOpenSettings
@@ -326,7 +335,9 @@ fun LongbridgeScreen(
                 settings = settings,
                 palette = palette,
                 isNightMode = isNightMode,
-                isCompact = isCompact
+                isCompact = isCompact,
+                isPortraitStack = isPortraitStack,
+                compactSubMetrics = isInnerDashboard && windowLayout.widthDp < 720f
             )
             Spacer(modifier = Modifier.height(if (isCompact) 5.dp else 8.dp))
         }
@@ -346,37 +357,105 @@ fun LongbridgeScreen(
             return
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 14.dp)
-        ) {
-            // 左栏：核心账户资产（当日盈亏 + 净资产/现金余额同卡并列 + 次级指标 + 分币种现金）
-            LongbridgeAccountSummaryCard(
-                snapshot = snapshot,
-                settings = settings,
-                palette = palette,
-                isNightMode = isNightMode,
-                isCompact = isCompact,
-                masked = masked,
+        if (isPortraitStack) {
+            // 外屏竖屏（361×846dp）：纵向整页流畅滚动，上方核心资产卡，下方全量持仓列表
+            Column(
                 modifier = Modifier
-                    .weight(0.46f)
-                    .fillMaxHeight()
-            )
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LongbridgeAccountSummaryCard(
+                    snapshot = snapshot,
+                    settings = settings,
+                    palette = palette,
+                    isNightMode = isNightMode,
+                    isCompact = true,
+                    masked = masked,
+                    useInternalScroll = false,
+                    onCycleProfitPeriod = onCycleProfitPeriod,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LongbridgeHoldingsCard(
+                    snapshot = snapshot,
+                    settings = settings,
+                    palette = palette,
+                    isNightMode = isNightMode,
+                    isCompact = true,
+                    masked = masked,
+                    useLazyList = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else if (isInnerDashboard) {
+            // 折叠屏内屏（677×763dp / 763×677dp）与半折悬停：上资产总览宽卡、下全宽持仓明细列表
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (windowLayout.isTabletop) windowLayout.hingeGapDp.coerceAtLeast(14f).dp else 12.dp)
+            ) {
+                LongbridgeAccountSummaryCard(
+                    snapshot = snapshot,
+                    settings = settings,
+                    palette = palette,
+                    isNightMode = isNightMode,
+                    isCompact = false,
+                    masked = masked,
+                    useInternalScroll = true,
+                    onCycleProfitPeriod = onCycleProfitPeriod,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.46f)
+                )
+                LongbridgeHoldingsCard(
+                    snapshot = snapshot,
+                    settings = settings,
+                    palette = palette,
+                    isNightMode = isNightMode,
+                    isCompact = false,
+                    masked = masked,
+                    useLazyList = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.54f)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 14.dp)
+            ) {
+                // 左栏：核心账户资产（当日盈亏 + 净资产/现金余额同卡并列 + 次级指标 + 分币种现金）
+                LongbridgeAccountSummaryCard(
+                    snapshot = snapshot,
+                    settings = settings,
+                    palette = palette,
+                    isNightMode = isNightMode,
+                    isCompact = isCompact,
+                    masked = masked,
+                    onCycleProfitPeriod = onCycleProfitPeriod,
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight()
+                )
 
-            // 右栏：持仓标的列表（按当日盈亏绝对波动降序）
-            LongbridgeHoldingsCard(
-                snapshot = snapshot,
-                settings = settings,
-                palette = palette,
-                isNightMode = isNightMode,
-                isCompact = isCompact,
-                masked = masked,
-                modifier = Modifier
-                    .weight(0.54f)
-                    .fillMaxHeight()
-            )
+                // 右栏：持仓标的列表（按当日盈亏绝对波动降序）
+                LongbridgeHoldingsCard(
+                    snapshot = snapshot,
+                    settings = settings,
+                    palette = palette,
+                    isNightMode = isNightMode,
+                    isCompact = isCompact,
+                    masked = masked,
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxHeight()
+                )
+            }
         }
     }
 }
@@ -388,16 +467,24 @@ private fun LongbridgeMarketOverviewStrip(
     palette: LongbridgeCockpitPalette,
     isNightMode: Boolean,
     isCompact: Boolean,
+    isPortraitStack: Boolean = false,
+    compactSubMetrics: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val indicesByMarket = snapshot.safeMarketIndices.groupBy { it.market.uppercase(Locale.US) }
     val tempsByMarket = snapshot.safeMarketTemperatures.associateBy { it.market.uppercase(Locale.US) }
     val markets = listOf("US" to "美股", "HK" to "港股", "CN" to "A股")
-    val radius = if (isCompact) 9.dp else 12.dp
+    val radius = if (isCompact || isPortraitStack) 9.dp else 12.dp
 
     Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp)
+        modifier = if (isPortraitStack) {
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        } else {
+            modifier.fillMaxWidth()
+        },
+        horizontalArrangement = Arrangement.spacedBy(if (isCompact || isPortraitStack) 7.dp else 10.dp)
     ) {
         markets.forEach { (marketKey, marketLabel) ->
             val temp: LongbridgeMarketTemp? = tempsByMarket[marketKey]
@@ -406,11 +493,11 @@ private fun LongbridgeMarketOverviewStrip(
 
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .then(if (isPortraitStack) Modifier.width(180.dp) else Modifier.weight(1f))
                     .clip(RoundedCornerShape(radius))
                     .background(palette.cardBg)
                     .border(0.9.dp, palette.border, RoundedCornerShape(radius))
-                    .padding(horizontal = if (isCompact) 7.dp else 10.dp, vertical = if (isCompact) 4.5.dp else 7.dp),
+                    .padding(horizontal = if (isCompact || isPortraitStack) 8.dp else 10.dp, vertical = if (isCompact) 4.5.dp else 7.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isCompact) 2.5.dp else 4.dp)
             ) {
                 // 市场标题 + 估值/情绪 + 温度徽标
@@ -427,12 +514,12 @@ private fun LongbridgeMarketOverviewStrip(
                         Text(
                             text = marketLabel,
                             color = palette.primaryText,
-                            fontSize = if (isCompact) 10.sp else 12.sp,
+                            fontSize = if (isCompact || isPortraitStack) 10.5.sp else 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
-                        if (temp != null && (temp.valuation != null || temp.sentiment != null)) {
+                        if (!compactSubMetrics && !isPortraitStack && temp != null && (temp.valuation != null || temp.sentiment != null)) {
                             Text(
                                 text = "估${temp.valuation ?: "—"}/情${temp.sentiment ?: "—"}",
                                 color = palette.mutedText,
@@ -547,8 +634,11 @@ private fun LongbridgeCockpitTopBar(
     currentTimeString: String,
     palette: LongbridgeCockpitPalette,
     isCompact: Boolean,
+    isPortraitStack: Boolean = false,
+    isInnerDashboard: Boolean = false,
     onTogglePrivacy: () -> Unit,
     onCycleCurrency: () -> Unit,
+    onCycleProfitPeriod: () -> Unit,
     onToggleColorScheme: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit
@@ -564,6 +654,186 @@ private fun LongbridgeCockpitTopBar(
         ),
         label = "lbSpinAngle"
     )
+
+    val statusColor = when {
+        snapshot.connectionState.isAuthExpired -> palette.danger
+        snapshot.connectionState.errorMessage != null -> palette.warning
+        snapshot.hasValidAssetData -> palette.positive
+        else -> palette.mutedText
+    }
+    val statusLabel = when {
+        isLoading -> "同步中"
+        snapshot.connectionState.isAuthExpired -> "需重新授权"
+        snapshot.isMock -> "只读演示"
+        snapshot.connectionState.lastSuccessTime != null -> "只读 · ${snapshot.formattedSyncTime}"
+        else -> "只读 MCP"
+    }
+
+    if (isPortraitStack) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    LongbridgeProviderLogo(size = 21.dp, isNightMode = palette.isNight)
+                    Text(
+                        text = settings.accountAlias.ifBlank { "长桥证券" },
+                        color = palette.primaryText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(statusColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            color = statusColor,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(27.dp)
+                            .clip(CircleShape)
+                            .background(palette.innerBg)
+                            .border(0.8.dp, palette.border, CircleShape)
+                            .clickable { onTogglePrivacy() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (settings.privacyMaskAmounts) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = "切换金额脱敏",
+                            tint = palette.secondaryText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(27.dp)
+                            .clip(CircleShape)
+                            .background(palette.innerBg)
+                            .border(0.8.dp, palette.border, CircleShape)
+                            .clickable(enabled = !isLoading) { onRefresh() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "刷新长桥数据",
+                            tint = if (isLoading) palette.accent else palette.primaryText,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .rotate(if (isLoading) spinAngle else 0f)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(27.dp)
+                            .clip(CircleShape)
+                            .background(palette.innerBg)
+                            .border(0.8.dp, palette.border, CircleShape)
+                            .clickable { onOpenSettings() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "长桥设置",
+                            tint = palette.secondaryText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.innerBg)
+                            .border(0.8.dp, palette.border, RoundedCornerShape(6.dp))
+                            .clickable { onCycleCurrency() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "币种 ${snapshot.displayCurrency}",
+                            color = palette.primaryText,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.innerBg)
+                            .border(0.8.dp, palette.border, RoundedCornerShape(6.dp))
+                            .clickable { onCycleProfitPeriod() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "周期 ${settings.resolvedProfitPeriod.shortLabel}",
+                            color = palette.primaryText,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.innerBg)
+                            .border(0.8.dp, palette.border, RoundedCornerShape(6.dp))
+                            .clickable { onToggleColorScheme() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (settings.isRedUpGreenDown) "红涨" else "绿涨",
+                            color = palette.secondaryText,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                Text(
+                    text = currentTimeString,
+                    color = palette.primaryText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        return
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -595,19 +865,6 @@ private fun LongbridgeCockpitTopBar(
                     )
                     if (snapshot.isMock) {
                         MockBadge(isNightMode = palette.isNight)
-                    }
-                    val statusColor = when {
-                        snapshot.connectionState.isAuthExpired -> palette.danger
-                        snapshot.connectionState.errorMessage != null -> palette.warning
-                        snapshot.hasValidAssetData -> palette.positive
-                        else -> palette.mutedText
-                    }
-                    val statusLabel = when {
-                        isLoading -> "同步中"
-                        snapshot.connectionState.isAuthExpired -> "需重新授权"
-                        snapshot.isMock -> "只读演示"
-                        snapshot.connectionState.lastSuccessTime != null -> "只读 · ${snapshot.formattedSyncTime}"
-                        else -> "只读 MCP"
                     }
                     Box(
                         modifier = Modifier
@@ -645,9 +902,10 @@ private fun LongbridgeCockpitTopBar(
         }
 
         // 右侧快捷切换与时钟控件
+        val tightTopActions = isCompact || isInnerDashboard
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 8.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (tightTopActions) 5.dp else 8.dp)
         ) {
             // 计价币种一键切换
             Box(
@@ -656,14 +914,37 @@ private fun LongbridgeCockpitTopBar(
                     .background(palette.innerBg)
                     .border(0.8.dp, palette.border, RoundedCornerShape(6.dp))
                     .clickable { onCycleCurrency() }
-                    .padding(horizontal = if (isCompact) 6.dp else 8.dp, vertical = if (isCompact) 3.dp else 4.dp)
+                    .padding(horizontal = if (tightTopActions) 6.dp else 8.dp, vertical = if (tightTopActions) 3.dp else 4.dp)
             ) {
                 Text(
-                    text = "币种 ${snapshot.displayCurrency}",
+                    text = if (isInnerDashboard) snapshot.displayCurrency else "币种 ${snapshot.displayCurrency}",
                     color = palette.primaryText,
-                    fontSize = if (isCompact) 9.5.sp else 10.5.sp,
+                    fontSize = if (tightTopActions) 9.5.sp else 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
+                )
+            }
+
+            // 累计盈亏统计周期一键切换
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.innerBg)
+                    .border(0.8.dp, palette.border, RoundedCornerShape(6.dp))
+                    .clickable { onCycleProfitPeriod() }
+                    .padding(horizontal = if (tightTopActions) 6.dp else 8.dp, vertical = if (tightTopActions) 3.dp else 4.dp)
+            ) {
+                Text(
+                    text = if (tightTopActions) {
+                        settings.resolvedProfitPeriod.shortLabel
+                    } else {
+                        "周期 ${settings.resolvedProfitPeriod.shortLabel}"
+                    },
+                    color = palette.primaryText,
+                    fontSize = if (tightTopActions) 9.5.sp else 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
@@ -675,18 +956,18 @@ private fun LongbridgeCockpitTopBar(
                     .border(0.8.dp, palette.border, RoundedCornerShape(6.dp))
                     .clickable { onToggleColorScheme() }
                     .padding(
-                        horizontal = if (isCompact) 6.dp else 8.dp,
-                        vertical = if (isCompact) 3.dp else 4.dp
+                        horizontal = if (tightTopActions) 6.dp else 8.dp,
+                        vertical = if (tightTopActions) 3.dp else 4.dp
                     )
             ) {
                 Text(
-                    text = if (isCompact) {
+                    text = if (tightTopActions) {
                         if (settings.isRedUpGreenDown) "红涨" else "绿涨"
                     } else {
                         if (settings.isRedUpGreenDown) "红涨绿跌" else "绿涨红跌"
                     },
                     color = palette.secondaryText,
-                    fontSize = if (isCompact) 9.5.sp else 10.5.sp,
+                    fontSize = if (tightTopActions) 9.5.sp else 10.5.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -694,7 +975,7 @@ private fun LongbridgeCockpitTopBar(
             // 金额脱敏眼睛按钮
             Box(
                 modifier = Modifier
-                    .size(if (isCompact) 26.dp else 30.dp)
+                    .size(if (tightTopActions) 26.dp else 30.dp)
                     .clip(CircleShape)
                     .background(palette.innerBg)
                     .border(0.8.dp, palette.border, CircleShape)
@@ -705,21 +986,23 @@ private fun LongbridgeCockpitTopBar(
                     imageVector = if (settings.privacyMaskAmounts) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                     contentDescription = if (settings.privacyMaskAmounts) "显示金额" else "隐藏金额",
                     tint = palette.secondaryText,
-                    modifier = Modifier.size(if (isCompact) 14.dp else 16.dp)
+                    modifier = Modifier.size(if (tightTopActions) 14.dp else 16.dp)
                 )
             }
 
-            Text(
-                text = currentTimeString,
-                color = palette.primaryText,
-                fontSize = if (isCompact) 13.sp else 15.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
+            if (!isInnerDashboard) {
+                Text(
+                    text = currentTimeString,
+                    color = palette.primaryText,
+                    fontSize = if (isCompact) 13.sp else 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
 
             Box(
                 modifier = Modifier
-                    .size(if (isCompact) 26.dp else 30.dp)
+                    .size(if (tightTopActions) 26.dp else 30.dp)
                     .clip(CircleShape)
                     .background(palette.innerBg)
                     .border(0.8.dp, palette.border, CircleShape)
@@ -731,14 +1014,14 @@ private fun LongbridgeCockpitTopBar(
                     contentDescription = "刷新长桥数据",
                     tint = if (isLoading) palette.accent else palette.primaryText,
                     modifier = Modifier
-                        .size(if (isCompact) 14.dp else 16.dp)
+                        .size(if (tightTopActions) 14.dp else 16.dp)
                         .rotate(if (isLoading) spinAngle else 0f)
                 )
             }
 
             Box(
                 modifier = Modifier
-                    .size(if (isCompact) 26.dp else 30.dp)
+                    .size(if (tightTopActions) 26.dp else 30.dp)
                     .clip(CircleShape)
                     .background(palette.innerBg)
                     .border(0.8.dp, palette.border, CircleShape)
@@ -749,7 +1032,7 @@ private fun LongbridgeCockpitTopBar(
                     imageVector = Icons.Default.Settings,
                     contentDescription = "长桥设置",
                     tint = palette.secondaryText,
-                    modifier = Modifier.size(if (isCompact) 14.dp else 16.dp)
+                    modifier = Modifier.size(if (tightTopActions) 14.dp else 16.dp)
                 )
             }
         }
@@ -764,6 +1047,8 @@ private fun LongbridgeAccountSummaryCard(
     isNightMode: Boolean,
     isCompact: Boolean,
     masked: Boolean,
+    useInternalScroll: Boolean = true,
+    onCycleProfitPeriod: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val radius = if (isCompact) 12.dp else 16.dp
@@ -775,7 +1060,7 @@ private fun LongbridgeAccountSummaryCard(
             .clip(RoundedCornerShape(radius))
             .background(palette.cardBg)
             .border(1.dp, palette.border, RoundedCornerShape(radius))
-            .verticalScroll(rememberScrollState())
+            .then(if (useInternalScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(if (isCompact) 8.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 10.dp)
     ) {
@@ -939,16 +1224,19 @@ private fun LongbridgeAccountSummaryCard(
                 isCompact = isCompact,
                 modifier = Modifier.weight(1f)
             )
+            val cumRateStr = snapshot.formattedCumulativePlRate().takeIf { it != "—" }
             MetricMiniColumn(
-                label = "累计盈亏",
+                label = "累计盈亏·${settings.resolvedProfitPeriod.shortLabel}",
                 value = if (isCompact) {
                     LongbridgeFullSnapshot.formatSignedCompactMoney(snapshot.cumulativePl, snapshot.displayCurrency, masked)
                 } else {
                     snapshot.formattedCumulativePl(masked)
                 },
+                subValue = cumRateStr,
                 valueColor = cumColor,
                 secondaryColor = palette.mutedText,
                 isCompact = isCompact,
+                onClick = onCycleProfitPeriod,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1034,17 +1322,25 @@ private fun MetricMiniColumn(
     valueColor: Color,
     secondaryColor: Color,
     isCompact: Boolean,
+    subValue: String? = null,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val clickableModifier = if (onClick != null) {
+        modifier.clickable { onClick() }
+    } else {
+        modifier
+    }
     Column(
-        modifier = modifier,
+        modifier = clickableModifier,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = label,
             color = secondaryColor,
             fontSize = if (isCompact) 8.5.sp else 9.5.sp,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
@@ -1055,6 +1351,17 @@ private fun MetricMiniColumn(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (!subValue.isNullOrBlank()) {
+            Text(
+                text = subValue,
+                color = valueColor.copy(alpha = 0.9f),
+                fontSize = if (isCompact) 8.sp else 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -1066,6 +1373,7 @@ private fun LongbridgeHoldingsCard(
     isNightMode: Boolean,
     isCompact: Boolean,
     masked: Boolean,
+    useLazyList: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val radius = if (isCompact) 12.dp else 16.dp
@@ -1107,7 +1415,7 @@ private fun LongbridgeHoldingsCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .then(if (useLazyList) Modifier.weight(1f) else Modifier.padding(vertical = 24.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1116,7 +1424,7 @@ private fun LongbridgeHoldingsCard(
                     fontSize = if (isCompact) 11.sp else 12.5.sp
                 )
             }
-        } else {
+        } else if (useLazyList) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1132,6 +1440,28 @@ private fun LongbridgeHoldingsCard(
                             color = palette.border.copy(alpha = 0.55f),
                             thickness = 0.6.dp,
                             modifier = Modifier.padding(bottom = if (isCompact) 4.dp else 6.dp)
+                        )
+                    }
+                    LongbridgePositionRow(
+                        pos = pos,
+                        isRedUpGreenDown = settings.isRedUpGreenDown,
+                        isNightMode = isNightMode,
+                        palette = palette,
+                        isCompact = isCompact,
+                        masked = masked
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                sortedPositions.forEachIndexed { index, pos ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            color = palette.border.copy(alpha = 0.55f),
+                            thickness = 0.6.dp
                         )
                     }
                     LongbridgePositionRow(

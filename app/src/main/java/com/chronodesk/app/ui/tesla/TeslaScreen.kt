@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -97,6 +99,7 @@ import com.chronodesk.app.ui.theme.TextSecondary
 import com.chronodesk.app.ui.theme.TextTertiary
 import com.chronodesk.app.ui.theme.LocalPureInkMode
 import com.chronodesk.app.ui.theme.resolveChronoPalette
+import com.chronodesk.app.ui.adaptive.LocalChronoWindowLayout
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import java.util.Locale
@@ -161,6 +164,9 @@ fun TeslaScreen(
 
     val isPureInk = !isNightMode && LocalPureInkMode.current
     val palette = remember(isNightMode, isPureInk) { TeslaCockpitPalette.from(isNightMode, isPureInk) }
+    val windowLayout = LocalChronoWindowLayout.current
+    val isPortraitStack = windowLayout.isPortraitStack
+    val isInnerDashboard = windowLayout.isInnerDashboard
     val context = LocalContext.current
 
     var renderReloadTrigger by remember { mutableIntStateOf(0) }
@@ -252,10 +258,10 @@ fun TeslaScreen(
             .fillMaxSize()
             .background(palette.bg)
             .padding(
-                start = if (isCompact) 12.dp else 18.dp,
-                end = if (isCompact) 12.dp else 18.dp,
-                top = if (isCompact) 6.dp else 10.dp,
-                bottom = if (isCompact) 16.dp else 20.dp
+                start = if (isCompact || isPortraitStack) 12.dp else 18.dp,
+                end = if (isCompact || isPortraitStack) 12.dp else 18.dp,
+                top = if (isCompact || isPortraitStack) 6.dp else 10.dp,
+                bottom = if (isPortraitStack) 32.dp else if (isCompact) 16.dp else 22.dp
             )
     ) {
         TeslaCockpitTopBar(
@@ -270,6 +276,8 @@ fun TeslaScreen(
             currentTimeString = currentTimeString,
             palette = palette,
             isCompact = isCompact,
+            isPortraitStack = isPortraitStack,
+            isInnerDashboard = isInnerDashboard,
             onRefresh = onRefresh,
             onOpenSettings = onOpenSettings
         )
@@ -327,6 +335,274 @@ fun TeslaScreen(
             return
         }
 
+        if (isPortraitStack) {
+            // 外屏竖握（361×846dp）与直板机竖屏：纵向单列滚动驾驶舱
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TeslaShowroomHeroCard(
+                    customPhotoBitmap = customPhotoBitmap,
+                    vehicleRenderBitmap = vehicleRenderBitmap,
+                    isLoadingRender = isLoadingRender,
+                    renderLoadFailed = renderLoadFailed,
+                    resolvedModel = resolvedModel,
+                    batteryLevel = snapshot.snapshot.batteryLevel,
+                    ratedRangeKm = snapshot.snapshot.ratedBatteryRangeKm,
+                    estRangeKm = snapshot.snapshot.estBatteryRangeKm,
+                    isCharging = snapshot.state.isCharging,
+                    chargerPower = snapshot.charging.chargerPower,
+                    chargeAdded = snapshot.charging.chargeEnergyAdded,
+                    fl = snapshot.snapshot.tpmsPressureFl,
+                    fr = snapshot.snapshot.tpmsPressureFr,
+                    rl = snapshot.snapshot.tpmsPressureRl,
+                    rr = snapshot.snapshot.tpmsPressureRr,
+                    palette = palette,
+                    isCompact = true,
+                    onPickPhoto = { photoPickerLauncher.launch("image/*") },
+                    onRestoreModel = {
+                        TeslaPhotoManager.deletePhoto(context, settings.dataSourceUid, settings.carId)
+                        photoReloadTrigger++
+                        Toast.makeText(context, "已恢复 3D 车辆模型", Toast.LENGTH_SHORT).show()
+                    },
+                    onRetryRender = { renderReloadTrigger++ },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(265.dp)
+                )
+
+                TeslaModuleCard(
+                    palette = palette,
+                    isCompact = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = snapshot.location.isValid) {
+                            showLocationMapDialog = true
+                        }
+                ) {
+                    RecentTripModuleContent(
+                        lastDrive = snapshot.drives.lastDrive,
+                        currentLocation = snapshot.location,
+                        vehicleState = snapshot.state,
+                        palette = palette,
+                        isCompact = true
+                    )
+                }
+
+                TeslaModuleCard(
+                    palette = palette,
+                    isCompact = false,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TodayDashboardModuleContent(
+                        todayDist = snapshot.drives.todayDistanceKm,
+                        todayDurationText = snapshot.drives.formattedTodayDuration,
+                        todayTrips = snapshot.drives.todayTrips,
+                        todayWhKm = snapshot.drives.todayEstimatedWhPerKm,
+                        todayEnergyKwh = snapshot.drives.todayEnergyKwh,
+                        palette = palette,
+                        isCompact = false
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TeslaModuleCard(
+                        palette = palette,
+                        isCompact = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(112.dp)
+                    ) {
+                        OdometerAndClimateModuleContent(
+                            odometer = snapshot.snapshot.odometer,
+                            insideTemp = snapshot.snapshot.insideTemp,
+                            outsideTemp = snapshot.snapshot.outsideTemp,
+                            palette = palette,
+                            isCompact = true
+                        )
+                    }
+                    TeslaModuleCard(
+                        palette = palette,
+                        isCompact = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(112.dp)
+                    ) {
+                        MonthlySummaryModuleContent(
+                            monthDistance = snapshot.drives.monthDistanceKm,
+                            monthTrips = snapshot.drives.monthTrips,
+                            monthCharge = snapshot.charging.monthCharge,
+                            palette = palette,
+                            isCompact = true
+                        )
+                    }
+                }
+
+                TeslaModuleCard(
+                    palette = palette,
+                    isCompact = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(144.dp)
+                ) {
+                    Recent7DaysTrendModuleContent(
+                        items = snapshot.drives.recent7DaysDrives,
+                        palette = palette,
+                        isCompact = false
+                    )
+                }
+            }
+        } else if (isInnerDashboard) {
+            // 折叠屏内屏（677×763dp / 763×677dp）与半折悬停：
+            // 上排：左 3D 展台 + 右(总里程温控 + 今日看板)；中排：全宽最近行程；下排：近 7 天趋势 + 本月汇总
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (windowLayout.isTabletop) windowLayout.hingeGapDp.coerceAtLeast(14f).dp else 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.46f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TeslaShowroomHeroCard(
+                        customPhotoBitmap = customPhotoBitmap,
+                        vehicleRenderBitmap = vehicleRenderBitmap,
+                        isLoadingRender = isLoadingRender,
+                        renderLoadFailed = renderLoadFailed,
+                        resolvedModel = resolvedModel,
+                        batteryLevel = snapshot.snapshot.batteryLevel,
+                        ratedRangeKm = snapshot.snapshot.ratedBatteryRangeKm,
+                        estRangeKm = snapshot.snapshot.estBatteryRangeKm,
+                        isCharging = snapshot.state.isCharging,
+                        chargerPower = snapshot.charging.chargerPower,
+                        chargeAdded = snapshot.charging.chargeEnergyAdded,
+                        fl = snapshot.snapshot.tpmsPressureFl,
+                        fr = snapshot.snapshot.tpmsPressureFr,
+                        rl = snapshot.snapshot.tpmsPressureRl,
+                        rr = snapshot.snapshot.tpmsPressureRr,
+                        palette = palette,
+                        isCompact = false,
+                        onPickPhoto = { photoPickerLauncher.launch("image/*") },
+                        onRestoreModel = {
+                            TeslaPhotoManager.deletePhoto(context, settings.dataSourceUid, settings.carId)
+                            photoReloadTrigger++
+                            Toast.makeText(context, "已恢复 3D 车辆模型", Toast.LENGTH_SHORT).show()
+                        },
+                        onRetryRender = { renderReloadTrigger++ },
+                        modifier = Modifier
+                            .weight(0.56f)
+                            .fillMaxHeight()
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(0.44f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TeslaModuleCard(
+                            palette = palette,
+                            isCompact = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(0.95f)
+                        ) {
+                            OdometerAndClimateModuleContent(
+                                odometer = snapshot.snapshot.odometer,
+                                insideTemp = snapshot.snapshot.insideTemp,
+                                outsideTemp = snapshot.snapshot.outsideTemp,
+                                palette = palette,
+                                isCompact = false
+                            )
+                        }
+
+                        TeslaModuleCard(
+                            palette = palette,
+                            isCompact = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1.15f)
+                        ) {
+                            TodayDashboardModuleContent(
+                                todayDist = snapshot.drives.todayDistanceKm,
+                                todayDurationText = snapshot.drives.formattedTodayDuration,
+                                todayTrips = snapshot.drives.todayTrips,
+                                todayWhKm = snapshot.drives.todayEstimatedWhPerKm,
+                                todayEnergyKwh = snapshot.drives.todayEnergyKwh,
+                                palette = palette,
+                                isCompact = false
+                            )
+                        }
+                    }
+                }
+
+                // 中排：全宽最近行程（完整展示标题、指标与起止地址，无多余留白）
+                TeslaModuleCard(
+                    palette = palette,
+                    isCompact = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.24f)
+                        .clickable(enabled = snapshot.location.isValid) {
+                            showLocationMapDialog = true
+                        }
+                ) {
+                    RecentTripModuleContent(
+                        lastDrive = snapshot.drives.lastDrive,
+                        currentLocation = snapshot.location,
+                        vehicleState = snapshot.state,
+                        palette = palette,
+                        isCompact = false
+                    )
+                }
+
+                // 下排：近 7 天趋势 + 本月汇总
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.30f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TeslaModuleCard(
+                        palette = palette,
+                        isCompact = false,
+                        modifier = Modifier
+                            .weight(1.16f)
+                            .fillMaxHeight()
+                    ) {
+                        Recent7DaysTrendModuleContent(
+                            items = snapshot.drives.recent7DaysDrives,
+                            palette = palette,
+                            isCompact = false
+                        )
+                    }
+                    TeslaModuleCard(
+                        palette = palette,
+                        isCompact = false,
+                        modifier = Modifier
+                            .weight(0.84f)
+                            .fillMaxHeight()
+                    ) {
+                        MonthlySummaryModuleContent(
+                            monthDistance = snapshot.drives.monthDistanceKm,
+                            monthTrips = snapshot.drives.monthTrips,
+                            monthCharge = snapshot.charging.monthCharge,
+                            palette = palette,
+                            isCompact = false
+                        )
+                    }
+                }
+            }
+        } else {
         // 双栏非对称驾驶舱主体：左展台车模 + 续航电量 + 四轮数值，右可扩展模块化信息网格
         Row(
             modifier = Modifier
@@ -473,6 +749,7 @@ fun TeslaScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -507,6 +784,8 @@ private fun TeslaCockpitTopBar(
     currentTimeString: String,
     palette: TeslaCockpitPalette,
     isCompact: Boolean,
+    isPortraitStack: Boolean = false,
+    isInnerDashboard: Boolean = false,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -518,6 +797,151 @@ private fun TeslaCockpitTopBar(
         state.isDriving -> "行驶中" to palette.positive
         state.isAsleep -> "休眠停靠" to palette.mutedText
         else -> state.displayState to palette.positive
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "teslaRefresh")
+    val spin by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart),
+        label = "teslaRefreshAngle"
+    )
+
+    if (isPortraitStack) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor)
+                    )
+                    Text(
+                        text = carName,
+                        color = palette.primaryText,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(badgeColor.copy(alpha = 0.14f))
+                            .border(0.8.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = badgeColor,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .sizeIn(minWidth = 34.dp, minHeight = 30.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(palette.innerBg)
+                            .border(1.dp, palette.border, RoundedCornerShape(7.dp))
+                            .clickable(enabled = !isLoading) { onRefresh() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "刷新车辆",
+                            tint = palette.accent,
+                            modifier = Modifier
+                                .size(13.dp)
+                                .rotate(if (isLoading) spin else 0f)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .sizeIn(minWidth = 34.dp, minHeight = 30.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(palette.innerBg)
+                            .border(1.dp, palette.border, RoundedCornerShape(7.dp))
+                            .clickable { onOpenSettings() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "车辆设置",
+                            tint = palette.secondaryText,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(palette.innerBg)
+                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.5.dp)
+                                .clip(CircleShape)
+                                .background(paintDotColor)
+                        )
+                        Text(
+                            text = modelAndColor,
+                            color = palette.secondaryText,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        text = if (sampledTime != null) "上报 $sampledTime" else "同步 $lastSyncTime",
+                        color = palette.mutedText,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Text(
+                    text = currentTimeString,
+                    color = palette.accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        return
     }
 
     Row(
@@ -579,19 +1003,22 @@ private fun TeslaCockpitTopBar(
                         color = palette.secondaryText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
-        Text(
-            text = currentTimeString,
-            color = palette.accent,
-            fontSize = if (isCompact) 12.5.sp else 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace
-        )
+        if (!isInnerDashboard) {
+            Text(
+                text = currentTimeString,
+                color = palette.accent,
+                fontSize = if (isCompact) 12.5.sp else 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -602,14 +1029,6 @@ private fun TeslaCockpitTopBar(
                 color = palette.mutedText,
                 fontSize = if (isCompact) 8.5.sp else 9.5.sp,
                 fontFamily = FontFamily.Monospace
-            )
-
-            val infiniteTransition = rememberInfiniteTransition(label = "teslaRefresh")
-            val spin by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 360f,
-                animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Restart),
-                label = "teslaRefreshAngle"
             )
 
             Box(

@@ -12,8 +12,8 @@ android {
         applicationId = "com.chronodesk.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.0.1"
+        versionCode = 4
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -124,6 +124,9 @@ dependencies {
 
     // Custom Tabs for OAuth browser flow
     implementation("androidx.browser:browser:1.8.0")
+
+    // Jetpack WindowManager for foldable posture & hinge (tabletop) detection
+    implementation("androidx.window:window:1.2.0")
 
     // Security & EncryptedSharedPreferences (Android Keystore)
     implementation("androidx.security:security-crypto:1.1.0-alpha06")

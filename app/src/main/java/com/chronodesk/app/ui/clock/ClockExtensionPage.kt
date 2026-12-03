@@ -62,6 +62,7 @@ import com.chronodesk.app.ui.theme.TextSecondary
 import com.chronodesk.app.ui.theme.TextTertiary
 import com.chronodesk.app.ui.theme.LocalPureInkMode
 import com.chronodesk.app.ui.theme.resolveChronoPalette
+import com.chronodesk.app.ui.adaptive.LocalChronoWindowLayout
 
 /**
  * 第二页（扩展页面）：大字远距优先的 AI 额度监控面板。
@@ -85,6 +86,10 @@ fun ClockExtensionPage(
 ) {
     val isPureInk = !isNightMode && LocalPureInkMode.current
     val theme = resolveChronoPalette(isNightMode, isPureInk)
+    val windowLayout = LocalChronoWindowLayout.current
+    val isPortraitStack = windowLayout.isPortraitStack
+    val isInnerDashboard = windowLayout.isInnerDashboard
+    val effectiveCompact = isCompact || windowLayout.isCompactWidth
     val cardBg = theme.surface
     val cardBorder = theme.border
     val primaryText = theme.primaryText
@@ -102,7 +107,7 @@ fun ClockExtensionPage(
 
     val nowUnix = System.currentTimeMillis() / 1000L
     val chatGptIndex = providerOrder.indexOf("CHATGPT")
-    val splitChatGptHorizontal = isCompact && chatGptIndex == 1
+    val splitChatGptHorizontal = !isPortraitStack && isCompact && chatGptIndex == 1
 
     @Composable
     fun ChatGptSection(modifier: Modifier = Modifier) {
@@ -110,7 +115,7 @@ fun ClockExtensionPage(
             if (chatGptAccounts.isEmpty()) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .then(if (isPortraitStack) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
                         .clip(RoundedCornerShape(12.dp))
                         .background(cardBg)
                         .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
@@ -125,13 +130,35 @@ fun ClockExtensionPage(
                         Text(
                             text = "尚未在扩展页显示 ChatGPT 账号",
                             color = primaryText,
-                            fontSize = if (isCompact) 14.sp else 16.sp,
+                            fontSize = if (effectiveCompact) 14.sp else 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "点击管理或授权账号，在此以超大字号实时关注 5 小时额度与周额度",
                             color = secondaryText,
-                            fontSize = if (isCompact) 11.sp else 12.5.sp
+                            fontSize = if (effectiveCompact) 11.sp else 12.5.sp
+                        )
+                    }
+                }
+            } else if (isPortraitStack) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    chatGptAccounts.forEach { acc ->
+                        ChatGptHeroCard(
+                            account = acc,
+                            snapshot = snapshots[acc.id],
+                            isRefreshing = loadingMap[acc.id] == true,
+                            refreshIntervalMinutes = settings.autoRefreshIntervalMinutes,
+                            nowUnix = nowUnix,
+                            isNightMode = isNightMode,
+                            isCompact = true,
+                            isNumbersOnly = isNumbersOnly,
+                            horizontalWindows = true,
+                            useBoundedHeight = false,
+                            onClick = { onAccountClick(acc) },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -204,7 +231,7 @@ fun ClockExtensionPage(
             loadingMap = loadingMap,
             settings = settings,
             isNightMode = isNightMode,
-            isCompact = isCompact,
+            isCompact = effectiveCompact,
             onAccountClick = onAccountClick,
             onManageAccount = onManageAccount,
             modifier = modifier
@@ -221,9 +248,9 @@ fun ClockExtensionPage(
             settings = settings,
             nowUnix = nowUnix,
             isNightMode = isNightMode,
-            isCompact = isCompact,
+            isCompact = effectiveCompact,
             isNumbersOnly = isNumbersOnly,
-            wideSideBySide = wideSideBySide,
+            wideSideBySide = wideSideBySide && !isPortraitStack,
             onAccountClick = onAccountClick,
             onManageAccount = onManageAccount,
             modifier = modifier
@@ -233,31 +260,43 @@ fun ClockExtensionPage(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .then(if (isPortraitStack) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onToggleControls() }
             .padding(
-                start = if (isCompact) 14.dp else 20.dp,
-                end = if (isCompact) 14.dp else 20.dp,
-                top = if (isCompact) 10.dp else 14.dp,
-                bottom = if (isCompact) 16.dp else 22.dp
+                start = when {
+                    isPortraitStack -> 12.dp
+                    isInnerDashboard -> 22.dp
+                    isCompact -> 14.dp
+                    else -> 20.dp
+                },
+                end = when {
+                    isPortraitStack -> 12.dp
+                    isInnerDashboard -> 22.dp
+                    isCompact -> 14.dp
+                    else -> 20.dp
+                },
+                top = if (isCompact || isPortraitStack) 10.dp else 14.dp,
+                bottom = if (isPortraitStack) 36.dp else if (isCompact) 16.dp else 24.dp
             ),
-        verticalArrangement = Arrangement.spacedBy(if (isCompact) 7.dp else 10.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isPortraitStack) 10.dp else if (isCompact) 7.dp else 12.dp)
     ) {
         // 顶栏左侧标题与纯数字/进度条快速切换
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isCompact) 30.dp else 36.dp),
+                .height(if (effectiveCompact) 30.dp else 36.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isPortraitStack) 6.dp else 8.dp)
         ) {
             Text(
-                text = "AI 额度监控",
+                text = if (isPortraitStack) "AI 额度" else "AI 额度监控",
                 color = primaryText,
-                fontSize = if (isCompact) 15.sp else 18.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = if (effectiveCompact) 15.sp else 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
             )
             Box(
                 modifier = Modifier
@@ -267,9 +306,10 @@ fun ClockExtensionPage(
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = "详情页 · 点击同步",
+                    text = if (isPortraitStack) "点击同步" else "详情页 · 点击同步",
                     color = secondaryText,
-                    fontSize = if (isCompact) 9.sp else 10.sp
+                    fontSize = if (effectiveCompact) 9.sp else 10.sp,
+                    maxLines = 1
                 )
             }
             Box(
@@ -287,10 +327,11 @@ fun ClockExtensionPage(
                     .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = if (isNumbersOnly) "显示: 纯数字" else "显示: 进度条",
+                    text = if (isNumbersOnly) (if (isPortraitStack) "纯数字" else "显示: 纯数字") else (if (isPortraitStack) "进度条" else "显示: 进度条"),
                     color = if (isNumbersOnly) theme.accent else secondaryText,
-                    fontSize = if (isCompact) 9.sp else 10.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = if (effectiveCompact) 9.sp else 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
             if (settings.useMockData) {
@@ -298,16 +339,18 @@ fun ClockExtensionPage(
             }
         }
 
-        // 按全局排序依次排布三大平台（相邻的 DeepSeek + Antigravity 自动并列双栏节省纵向空间）
+        // 按全局排序依次排布三大平台（外屏竖屏与折叠屏内屏采用全宽分段，避免窄卡挤压；横屏将相邻 DeepSeek + Antigravity 并列双栏）
         var idx = 0
         while (idx < providerOrder.size) {
             val current = providerOrder[idx]
             val next = providerOrder.getOrNull(idx + 1)
             if (current == "CHATGPT") {
-                ChatGptSection(modifier = Modifier.weight(1f))
+                ChatGptSection(
+                    modifier = if (isPortraitStack) Modifier.fillMaxWidth() else Modifier.weight(1f)
+                )
                 idx += 1
-            } else if ((current == "DEEPSEEK" && next == "ANTIGRAVITY") ||
-                (current == "ANTIGRAVITY" && next == "DEEPSEEK")
+            } else if (!isPortraitStack && !isInnerDashboard && ((current == "DEEPSEEK" && next == "ANTIGRAVITY") ||
+                (current == "ANTIGRAVITY" && next == "DEEPSEEK"))
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -337,7 +380,7 @@ fun ClockExtensionPage(
                 DeepSeekStrip(modifier = Modifier.fillMaxWidth())
                 idx += 1
             } else {
-                AntigravityStrip(wideSideBySide = true, modifier = Modifier.fillMaxWidth())
+                AntigravityStrip(wideSideBySide = !isPortraitStack, modifier = Modifier.fillMaxWidth())
                 idx += 1
             }
         }
@@ -558,7 +601,7 @@ private fun ExtensionAntigravityCard(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.width(if (isCompact) 52.dp else 66.dp)
+                    modifier = Modifier.width(if (isCompact) 68.dp else 78.dp)
                 )
 
                 val f5Str = fiveHourWindow?.formattedRemaining() ?: "—"
@@ -797,6 +840,7 @@ private fun ChatGptHeroCard(
     isCompact: Boolean,
     isNumbersOnly: Boolean = true,
     horizontalWindows: Boolean = false,
+    useBoundedHeight: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -848,10 +892,11 @@ private fun ChatGptHeroCard(
             .padding(horizontal = if (isCompact) 11.dp else 16.dp, vertical = if (isCompact) 9.dp else 13.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (useBoundedHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(if (isCompact) 7.dp else 10.dp)
         ) {
             // 账号标题栏
+            val isNarrowCardHeader = isCompact || LocalChronoWindowLayout.current.isInnerDashboard
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -859,26 +904,26 @@ private fun ChatGptHeroCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isNarrowCardHeader) 5.dp else 8.dp),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     ModelProviderLogo(
                         provider = AiModelProvider.CHATGPT,
-                        size = if (isCompact) 20.dp else 24.dp,
+                        size = if (isCompact) 20.dp else 22.dp,
                         isNightMode = isNightMode
                     )
                     if (account.isPinnedMain) {
                         Text(
                             text = "★",
                             color = if (isPureInk) theme.primaryText else theme.warning,
-                            fontSize = if (isCompact) 12.sp else 14.sp,
+                            fontSize = if (isCompact) 12.sp else 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Text(
                         text = account.displayTitle,
                         color = primaryText,
-                        fontSize = if (isCompact) 14.sp else 17.sp,
+                        fontSize = if (isNarrowCardHeader) 14.5.sp else 17.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -889,12 +934,12 @@ private fun ChatGptHeroCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .background(theme.surfaceElevated)
-                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                            .padding(horizontal = 4.5.dp, vertical = 1.5.dp)
                     ) {
                         Text(
                             text = plan,
                             color = secondaryText,
-                            fontSize = if (isCompact) 9.sp else 10.sp,
+                            fontSize = if (isNarrowCardHeader) 9.sp else 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             fontFamily = FontFamily.Monospace
                         )
@@ -905,28 +950,34 @@ private fun ChatGptHeroCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(theme.accent.copy(alpha = 0.14f))
-                                .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                .padding(horizontal = 4.5.dp, vertical = 1.5.dp)
                         ) {
                             Text(
-                                text = "重置:${resetCredits}次",
+                                text = if (isNarrowCardHeader) "置$resetCredits" else "重置:${resetCredits}次",
                                 color = theme.accent,
-                                fontSize = if (isCompact) 8.5.sp else 9.5.sp,
+                                fontSize = if (isNarrowCardHeader) 8.5.sp else 9.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
                 }
 
+                Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(statusColor.copy(alpha = 0.13f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
+                    val compactStatusDesc = if (isNarrowCardHeader) {
+                        statusDesc.removePrefix("更新于 ").removePrefix("缓存 · ")
+                    } else {
+                        statusDesc
+                    }
                     Text(
-                        text = statusDesc,
+                        text = compactStatusDesc,
                         color = statusColor,
-                        fontSize = if (isCompact) 9.sp else 10.5.sp,
+                        fontSize = if (isNarrowCardHeader) 9.sp else 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false
@@ -935,11 +986,12 @@ private fun ChatGptHeroCard(
             }
 
             // 账号窗口主体（5 小时 & 周额度并列放大呈现）
+            val bodyHeightMod = if (useBoundedHeight) Modifier.weight(1f) else Modifier.height(108.dp)
             if (syncStatus == QuotaSyncStatus.AUTH_EXPIRED) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .then(bodyHeightMod)
                         .clip(RoundedCornerShape(10.dp))
                         .background(theme.danger.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center
@@ -955,7 +1007,7 @@ private fun ChatGptHeroCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .then(bodyHeightMod)
                         .clip(RoundedCornerShape(10.dp))
                         .background(theme.surfaceElevated),
                     contentAlignment = Alignment.Center
@@ -970,7 +1022,7 @@ private fun ChatGptHeroCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .then(bodyHeightMod),
                     horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp)
                 ) {
                     HeroQuotaWindowBlock(

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -130,8 +131,9 @@ fun TeslaSettingsDialog(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.85f)
-                .heightIn(max = 560.dp)
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 680.dp)
+                .heightIn(max = 680.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(bg)
                 .border(1.dp, border, RoundedCornerShape(16.dp))
@@ -280,7 +282,7 @@ fun TeslaSettingsDialog(
                         onCheckedChange = { allowHttp = it }
                     )
                     Text(
-                        text = "允许可信内网 HTTP（Token 将在网络明文传输，仅限个人可信局域网）",
+                        text = "允许明文 HTTP 连接（适用于自建内网或未配置 HTTPS 的 Grafana 服务器，Token 将明文传输）",
                         color = if (allowHttp) (if (isNightMode) TechAmber else Color(0xFFB45309)) else secondaryText,
                         fontSize = 11.sp
                     )
@@ -304,13 +306,13 @@ fun TeslaSettingsDialog(
                     ) {
                         Column {
                             Text(
-                                text = "目标内网地址: ${if (targetDisplayHost.isNotBlank()) targetDisplayHost else "未指定"}",
+                                text = "目标自建地址: ${if (targetDisplayHost.isNotBlank()) targetDisplayHost else "未指定"}",
                                 color = if (isNightMode) TechAmber else Color(0xFF92400E),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "安全提示：Grafana Token 会在该内网 HTTP 连接中明文传输。仅允许配置私有局域网 IP 或已解析到内网的主机名，禁止公网地址。",
+                                text = "安全提示：Grafana 只读 Token 将在该 HTTP 连接中明文传输。已自动禁用跨主机重定向并开启日志脱敏，建议有条件时为服务器配置 HTTPS 证书。",
                                 color = if (isNightMode) TechAmber.copy(alpha = 0.85f) else Color(0xFFB45309),
                                 fontSize = 10.sp
                             )

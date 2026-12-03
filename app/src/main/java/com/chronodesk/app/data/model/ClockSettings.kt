@@ -36,7 +36,8 @@ data class ClockSettings(
     val clockScale: Float = 1.0f,          // 时钟缩放比例 (0.6f ~ 1.8f)
     val clockOffsetX: Float = 0f,          // 时钟水平偏移 (-300f ~ 300f)
     val clockOffsetY: Float = 0f,          // 时钟垂直偏移 (-200f ~ 200f)
-    val showTeslaOnHome: Boolean = true    // 首页时钟下方是否显示车辆电量与续航胶囊
+    val showTeslaOnHome: Boolean = true,   // 首页时钟下方是否显示车辆电量与续航胶囊
+    val orientationMode: String = "AUTO"   // 屏幕方向策略: "AUTO"(自动跟随), "LANDSCAPE"(锁定横屏), "PORTRAIT"(锁定竖屏)
 ) {
     val isNumbersOnlyMode: Boolean
         get() = !quotaDisplayMode.equals("PROGRESS_BAR", ignoreCase = true)
@@ -46,6 +47,13 @@ data class ClockSettings(
 
     val normalizedDayThemeStyle: String
         get() = if (isPureInkDayStyle) "INK" else "COLOR"
+
+    val normalizedOrientationMode: String
+        get() = when (orientationMode.trim().uppercase(java.util.Locale.US)) {
+            "LANDSCAPE" -> "LANDSCAPE"
+            "PORTRAIT" -> "PORTRAIT"
+            else -> "AUTO"
+        }
 
     fun orderedProviders(): List<String> {
         val canonical = listOf("CHATGPT", "ANTIGRAVITY", "DEEPSEEK")

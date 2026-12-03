@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -145,6 +146,7 @@ import com.chronodesk.app.ui.theme.TextPrimary
 import com.chronodesk.app.ui.theme.TextSecondary
 import com.chronodesk.app.ui.theme.TextTertiary
 import com.chronodesk.app.ui.theme.resolveChronoPalette
+import com.chronodesk.app.ui.adaptive.resolveChronoWindowLayout
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -289,9 +291,18 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val isCompact = configuration.screenHeightDp < 380 || configuration.screenWidthDp < 700
+    val dialogLayout = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
+        resolveChronoWindowLayout(
+            widthDp = configuration.screenWidthDp.toFloat(),
+            heightDp = configuration.screenHeightDp.toFloat()
+        )
+    }
+    val isPortraitDialog = dialogLayout.isPortraitStack
+    val isInnerDialog = dialogLayout.isInnerDashboard
+    val isCompact = !isInnerDialog && (dialogLayout.isCompactHeight || dialogLayout.isCompactWidth)
     var nightModeOption by remember(currentSettings) { mutableStateOf(currentSettings.nightModeOption) }
     var dayThemeStyle by remember(currentSettings) { mutableStateOf(currentSettings.normalizedDayThemeStyle) }
+    var orientationMode by remember(currentSettings) { mutableStateOf(currentSettings.normalizedOrientationMode) }
     val palette = remember(isNightMode, dayThemeStyle) { SettingsPalette.from(isNightMode, dayThemeStyle == "INK") }
 
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -584,10 +595,10 @@ fun SettingsDialog(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(if (isCompact) 0.96f else 0.92f)
-                .fillMaxHeight(if (isCompact) 0.94f else 0.90f)
+                .fillMaxWidth(if (isPortraitDialog || isCompact) 0.96f else 0.92f)
+                .fillMaxHeight(if (isPortraitDialog) 0.92f else if (isInnerDialog) 0.88f else if (isCompact) 0.94f else 0.90f)
                 .widthIn(max = 820.dp)
-                .heightIn(max = 520.dp)
+                .heightIn(max = if (isPortraitDialog) 780.dp else if (isInnerDialog) 700.dp else 520.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(palette.dialogBg)
                 .border(1.dp, palette.border, RoundedCornerShape(16.dp))
@@ -637,52 +648,99 @@ fun SettingsDialog(
 
                 HorizontalDivider(color = palette.divider, thickness = 1.dp)
 
-                // 2. 中部双栏主从视图 (左：分组导航栏，右：圆角卡片细节区)
+                // 2. 中部导航与内容区（窄竖屏/外屏用顶部横向滚动 Tab 栏，横屏/内屏用左侧边栏主从视图）
+                val navItems = listOf(
+                    SettingsTab.ACCOUNTS to Icons.Default.VpnKey,
+                    SettingsTab.DISPLAY to Icons.Default.DarkMode,
+                    SettingsTab.CLOCK_LAYOUT to Icons.Default.Tune,
+                    SettingsTab.WEATHER to Icons.Default.Place,
+                    SettingsTab.VEHICLE_SYNC to Icons.Default.DirectionsCar,
+                    SettingsTab.PORTFOLIO to Icons.Default.AccountBalanceWallet,
+                    SettingsTab.BACKUP to Icons.Default.FileUpload,
+                    SettingsTab.ABOUT to Icons.Default.Info
+                )
+
+                if (isPortraitDialog) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.sidebarBg)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        navItems.forEach { (tab, icon) ->
+                            val isSelected = selectedTab == tab
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) palette.accent.copy(alpha = 0.16f) else palette.cardBg)
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) palette.accent.copy(alpha = 0.65f) else palette.border,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable(role = Role.Tab) { selectedTab = tab }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (isSelected) palette.accent else palette.secondaryText,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = tab.shortLabel,
+                                    color = if (isSelected) palette.accent else palette.secondaryText,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = palette.divider, thickness = 1.dp)
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    // 左侧导航栏
-                    val navItems = listOf(
-                        SettingsTab.ACCOUNTS to Icons.Default.VpnKey,
-                        SettingsTab.DISPLAY to Icons.Default.DarkMode,
-                        SettingsTab.CLOCK_LAYOUT to Icons.Default.Tune,
-                        SettingsTab.WEATHER to Icons.Default.Place,
-                        SettingsTab.VEHICLE_SYNC to Icons.Default.DirectionsCar,
-                        SettingsTab.PORTFOLIO to Icons.Default.AccountBalanceWallet,
-                        SettingsTab.BACKUP to Icons.Default.FileUpload,
-                        SettingsTab.ABOUT to Icons.Default.Info
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .width(if (isCompact) 114.dp else 148.dp)
-                            .fillMaxHeight()
-                            .background(palette.sidebarBg)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = if (isCompact) 6.dp else 10.dp, vertical = if (isCompact) 4.dp else 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isCompact) 1.5.dp else 6.dp)
-                    ) {
-                        navItems.forEach { (tab, icon) ->
-                            val isSelected = selectedTab == tab
-                            SettingsSidebarItem(
-                                label = if (isCompact) tab.shortLabel else tab.label,
-                                icon = icon,
-                                isSelected = isSelected,
-                                isCompact = isCompact,
-                                palette = palette,
-                                onClick = { selectedTab = tab }
-                            )
+                    if (!isPortraitDialog) {
+                        Column(
+                            modifier = Modifier
+                                .width(if (isCompact) 114.dp else 148.dp)
+                                .fillMaxHeight()
+                                .background(palette.sidebarBg)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = if (isCompact) 6.dp else 10.dp, vertical = if (isCompact) 4.dp else 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isCompact) 1.5.dp else 6.dp)
+                        ) {
+                            navItems.forEach { (tab, icon) ->
+                                val isSelected = selectedTab == tab
+                                SettingsSidebarItem(
+                                    label = if (isCompact) tab.shortLabel else tab.label,
+                                    icon = icon,
+                                    isSelected = isSelected,
+                                    isCompact = isCompact,
+                                    palette = palette,
+                                    onClick = { selectedTab = tab }
+                                )
+                            }
                         }
-                    }
 
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(palette.divider)
-                    )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(palette.divider)
+                        )
+                    }
 
                     // 右侧详情内容滚动区
                     Column(
@@ -805,6 +863,24 @@ fun SettingsDialog(
                                             onCheckedChange = { allowNightSleep = it }
                                         )
                                     }
+                                }
+
+                                SettingsGroupCard(
+                                    title = "屏幕方向与折叠屏适配",
+                                    subtitle = "自动跟随支持折叠屏内外屏竖握/横放及半折悬停；桌面直板机可按需锁定横屏",
+                                    palette = palette
+                                ) {
+                                    SegmentedOptionRow(
+                                        options = listOf(
+                                            "AUTO" to "自动跟随",
+                                            "LANDSCAPE" to "锁定横屏",
+                                            "PORTRAIT" to "锁定竖屏"
+                                        ),
+                                        selectedKey = orientationMode,
+                                        palette = palette,
+                                        isCompact = isCompact,
+                                        onSelect = { orientationMode = it }
+                                    )
                                 }
                             }
 
@@ -1581,11 +1657,52 @@ fun SettingsDialog(
                                     HorizontalDivider(color = palette.divider, thickness = 0.8.dp)
 
                                     SettingSwitchRow(
-                                        title = "首页在 Model 3 旁展示当日盈亏胶囊",
-                                        subtitle = "与天气胶囊严格对齐，仅展示官方 Logo 与当日盈亏额/涨跌幅（支持单独刷新）",
+                                        title = "首页在 Model 3 旁展示盈亏胶囊",
+                                        subtitle = "与天气胶囊严格对齐，展示官方 Logo、周期字样及盈亏额/比例（支持单独刷新）",
                                         checked = longbridgeSettings.showOnHome,
                                         palette = palette,
                                         onCheckedChange = { v -> onUpdateLongbridgeSettings { it.copy(showOnHome = v) } }
+                                    )
+
+                                    HorizontalDivider(color = palette.divider, thickness = 0.8.dp)
+
+                                    Text("首页胶囊展示盈亏", color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    SegmentedOptionRow(
+                                        options = listOf(
+                                            "TODAY" to "当日盈亏及比例",
+                                            "CUMULATIVE" to "累计盈亏 (${longbridgeSettings.resolvedProfitPeriod.shortLabel})"
+                                        ),
+                                        selectedKey = longbridgeSettings.resolvedCapsulePnlMode.key,
+                                        palette = palette,
+                                        isCompact = isCompact,
+                                        onSelect = { mode -> onUpdateLongbridgeSettings { it.copy(capsulePnlMode = mode) } }
+                                    )
+
+                                    HorizontalDivider(color = palette.divider, thickness = 0.8.dp)
+
+                                    Text("累计盈亏统计周期", color = palette.primaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    SegmentedOptionRow(
+                                        options = listOf(
+                                            "THIS_MONTH" to "本月",
+                                            "LAST_1M" to "近一月",
+                                            "LAST_6M" to "近六月"
+                                        ),
+                                        selectedKey = longbridgeSettings.resolvedProfitPeriod.key,
+                                        palette = palette,
+                                        isCompact = isCompact,
+                                        onSelect = { p -> onUpdateLongbridgeSettings { it.copy(profitPeriod = p) } }
+                                    )
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    SegmentedOptionRow(
+                                        options = listOf(
+                                            "THIS_YEAR" to "本年",
+                                            "LAST_1Y" to "近一年",
+                                            "ALL" to "全部"
+                                        ),
+                                        selectedKey = longbridgeSettings.resolvedProfitPeriod.key,
+                                        palette = palette,
+                                        isCompact = isCompact,
+                                        onSelect = { p -> onUpdateLongbridgeSettings { it.copy(profitPeriod = p) } }
                                     )
 
                                     HorizontalDivider(color = palette.divider, thickness = 0.8.dp)
@@ -1845,7 +1962,7 @@ fun SettingsDialog(
                                                 onCheckedChange = { teslaAllowHttp = it }
                                             )
                                             Text(
-                                                text = "允许可信内网 HTTP（Token 将在局域网明文传输，禁止公网地址）",
+                                                text = "允许明文 HTTP 连接（适用于自建内网或未配置 HTTPS 证书的 Grafana 服务器，Token 将明文传输，请确认网络可信）",
                                                 color = if (teslaAllowHttp) palette.warning else palette.secondaryText,
                                                 fontSize = 11.sp
                                             )
@@ -2188,7 +2305,8 @@ fun SettingsDialog(
                                     clockOffsetX = clockOffsetX,
                                     clockOffsetY = clockOffsetY,
                                     showTeslaOnHome = showTeslaOnHome,
-                                    useMockData = useMockData
+                                    useMockData = useMockData,
+                                    orientationMode = orientationMode
                                 )
                                 onSave(updated)
                                 if (teslaViewModel != null) {

@@ -27,7 +27,8 @@ data class GeneralSettingsBackup(
     val quotaProviderOrder: String = "CHATGPT,ANTIGRAVITY,DEEPSEEK",
     val clockScale: Float = 1.0f,
     val clockOffsetX: Float = 0f,
-    val clockOffsetY: Float = 0f
+    val clockOffsetY: Float = 0f,
+    val orientationMode: String = "AUTO"
 )
 
 sealed class SettingsValidationResult {
@@ -88,7 +89,8 @@ class ClockSettingsRepository(context: Context) {
             clockScale = prefs.getFloat("clock_scale", 1.0f),
             clockOffsetX = prefs.getFloat("clock_offset_x", 0f),
             clockOffsetY = prefs.getFloat("clock_offset_y", 0f),
-            showTeslaOnHome = prefs.getBoolean("show_tesla_on_home", true)
+            showTeslaOnHome = prefs.getBoolean("show_tesla_on_home", true),
+            orientationMode = prefs.getString("orientation_mode", "AUTO") ?: "AUTO"
         )
     }
 
@@ -121,6 +123,7 @@ class ClockSettingsRepository(context: Context) {
             .putFloat("clock_offset_x", newSettings.clockOffsetX)
             .putFloat("clock_offset_y", newSettings.clockOffsetY)
             .putBoolean("show_tesla_on_home", newSettings.showTeslaOnHome)
+            .putString("orientation_mode", newSettings.normalizedOrientationMode)
             .apply()
         _settingsFlow.value = newSettings
     }
@@ -148,7 +151,8 @@ class ClockSettingsRepository(context: Context) {
             quotaProviderOrder = current.orderedProviders().joinToString(","),
             clockScale = current.clockScale,
             clockOffsetX = current.clockOffsetX,
-            clockOffsetY = current.clockOffsetY
+            clockOffsetY = current.clockOffsetY,
+            orientationMode = current.normalizedOrientationMode
         )
         return GsonBuilder().setPrettyPrinting().create().toJson(backup)
     }
@@ -233,6 +237,11 @@ class ClockSettingsRepository(context: Context) {
             if (clockOffsetY !in -500f..500f) {
                 return SettingsValidationResult.Invalid("时钟垂直偏移超出范围: $clockOffsetY")
             }
+            val orientationModeRaw = if (root.has("orientationMode")) root.get("orientationMode").asString else "AUTO"
+            val orientationMode = orientationModeRaw.trim().uppercase(java.util.Locale.US)
+            if (orientationMode !in listOf("AUTO", "LANDSCAPE", "PORTRAIT")) {
+                return SettingsValidationResult.Invalid("屏幕方向策略无效: $orientationModeRaw")
+            }
 
             val backup = GeneralSettingsBackup(
                 schemaVersion = 1,
@@ -252,7 +261,8 @@ class ClockSettingsRepository(context: Context) {
                 quotaProviderOrder = providerOrder,
                 clockScale = clockScale,
                 clockOffsetX = clockOffsetX,
-                clockOffsetY = clockOffsetY
+                clockOffsetY = clockOffsetY,
+                orientationMode = orientationMode
             )
             val preview = buildString {
                 append("配置版本: v1\n")
@@ -293,7 +303,8 @@ class ClockSettingsRepository(context: Context) {
             quotaProviderOrder = ClockSettings(quotaProviderOrder = backup.quotaProviderOrder).orderedProviders().joinToString(","),
             clockScale = backup.clockScale,
             clockOffsetX = backup.clockOffsetX,
-            clockOffsetY = backup.clockOffsetY
+            clockOffsetY = backup.clockOffsetY,
+            orientationMode = ClockSettings(orientationMode = backup.orientationMode).normalizedOrientationMode
         )
         updateSettings(updated)
     }

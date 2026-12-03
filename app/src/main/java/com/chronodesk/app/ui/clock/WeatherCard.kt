@@ -485,14 +485,14 @@ fun HomeTeslaCapsule(
             .semantics { contentDescription = accessibilityDesc }
             .clickable(role = Role.Button, onClickLabel = "查看车辆状态") { onClick() }
             .padding(
-                horizontal = if (isCompact) 8.dp else 13.dp,
+                horizontal = if (isCompact) 7.5.dp else 10.dp,
                 vertical = if (isCompact) 4.dp else 7.dp
             ),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 3.5.dp else 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 3.dp else 5.dp)
         ) {
             TeslaOfficialLogo(
                 size = if (isCompact) 13.5.dp else 15.dp,
@@ -611,8 +611,9 @@ fun HomeLongbridgeCapsule(
 
     val isLoading = snapshot.connectionState.isLoading
     val hasData = snapshot.hasValidAssetData || snapshot.isMock
+    val capsulePnl = snapshot.resolveCapsulePnl(settings, compact = isCompact)
     val pnlColor = resolveLongbridgePnlColor(
-        value = snapshot.todayPl,
+        value = capsulePnl.amount,
         isRedUpGreenDown = settings.isRedUpGreenDown,
         isNightMode = isNightMode,
         isPureInk = isPureInk
@@ -631,7 +632,7 @@ fun HomeLongbridgeCapsule(
 
     val shape = RoundedCornerShape(if (isCompact) 15.dp else 22.dp)
     val a11yDesc = if (hasData) {
-        "长桥当日盈亏 ${snapshot.formattedCapsuleTodayPl(settings.privacyMaskAmounts, compact = false)} ${snapshot.formattedTodayPlRate()}"
+        "长桥${capsulePnl.periodLabel}盈亏 ${capsulePnl.formattedAmount} ${capsulePnl.formattedRate}"
     } else {
         "长桥证券，点击查看或授权"
     }
@@ -645,8 +646,8 @@ fun HomeLongbridgeCapsule(
             .semantics { contentDescription = a11yDesc }
             .clickable(role = Role.Button, onClickLabel = "查看长桥资产详情") { onClick() }
             .padding(
-                start = if (isCompact) 8.dp else 12.dp,
-                end = if (isCompact) 5.dp else 8.dp,
+                start = if (isCompact) 6.5.dp else 9.dp,
+                end = if (isCompact) 4.5.dp else 6.dp,
                 top = if (isCompact) 4.dp else 7.dp,
                 bottom = if (isCompact) 4.dp else 7.dp
             ),
@@ -654,18 +655,39 @@ fun HomeLongbridgeCapsule(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 3.5.dp else 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 2.5.dp else 4.dp)
         ) {
             LongbridgeProviderLogo(
-                size = if (isCompact) 14.dp else 16.5.dp,
+                size = if (isCompact) 13.5.dp else 15.5.dp,
                 isNightMode = isNightMode
             )
 
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(theme.surfaceElevated)
+                    .border(0.6.dp, theme.border, RoundedCornerShape(4.dp))
+                    .padding(
+                        horizontal = if (isCompact) 3.dp else 4.5.dp,
+                        vertical = if (isCompact) 0.8.dp else 1.2.dp
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = capsulePnl.periodLabel,
+                    color = secondaryText,
+                    fontSize = if (isCompact) 8.sp else 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
             if (hasData) {
                 Text(
-                    text = snapshot.formattedCapsuleTodayPl(settings.privacyMaskAmounts, compact = isCompact),
+                    text = capsulePnl.formattedAmount,
                     color = pnlColor,
-                    fontSize = if (isCompact) 11.sp else 12.5.sp,
+                    fontSize = if (isCompact) 10.sp else 11.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
@@ -674,12 +696,12 @@ fun HomeLongbridgeCapsule(
                 Text(
                     text = "·",
                     color = dividerColor,
-                    fontSize = if (isCompact) 9.5.sp else 11.5.sp
+                    fontSize = if (isCompact) 8.5.sp else 10.5.sp
                 )
                 Text(
-                    text = snapshot.formattedTodayPlRate(),
+                    text = capsulePnl.formattedRate,
                     color = pnlColor,
-                    fontSize = if (isCompact) 10.5.sp else 12.sp,
+                    fontSize = if (isCompact) 9.5.sp else 11.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
@@ -769,6 +791,50 @@ fun AlignedWeatherAndAssetCapsules(
         val capNaturals = capMeasurables.map { it.maxIntrinsicWidth(constraints.maxHeight) }
         val gapsTotal = hGapPx * (capMeasurables.size - 1)
         val bottomNatTotal = capNaturals.sum() + gapsTotal
+
+        // 窄竖屏（如折叠屏外屏 361dp）当底部双胶囊自然宽度超出可用宽度时，自动纵向居中堆叠以彻底避免内容裁切
+        val narrowStackThresholdPx = 460.dp.roundToPx()
+        val stackVertically = capMeasurables.size >= 2 &&
+            constraints.hasBoundedWidth &&
+            maxW <= narrowStackThresholdPx &&
+            bottomNatTotal > maxW
+
+        if (stackVertically) {
+            val targetW = maxOf(weatherNat, capNaturals.maxOrNull() ?: 0)
+                .coerceAtMost(maxW)
+                .coerceAtLeast(1)
+            val weatherPlaceable = weatherMeasurable.measure(
+                Constraints(
+                    minWidth = targetW,
+                    maxWidth = targetW,
+                    minHeight = 0,
+                    maxHeight = constraints.maxHeight
+                )
+            )
+            val capPlaceables = capMeasurables.map { m ->
+                m.measure(
+                    Constraints(
+                        minWidth = targetW,
+                        maxWidth = targetW,
+                        minHeight = 0,
+                        maxHeight = constraints.maxHeight
+                    )
+                )
+            }
+            val totalHeight = weatherPlaceable.height +
+                capPlaceables.sumOf { it.height } +
+                vGapPx * capPlaceables.size
+            return@Layout layout(targetW, totalHeight) {
+                var y = 0
+                weatherPlaceable.placeRelative(0, y)
+                y += weatherPlaceable.height + vGapPx
+                capPlaceables.forEach { p ->
+                    p.placeRelative(0, y)
+                    y += p.height + vGapPx
+                }
+            }
+        }
+
         val targetW = maxOf(weatherNat, bottomNatTotal).coerceAtMost(maxW).coerceAtLeast(1)
 
         val weatherPlaceable = weatherMeasurable.measure(

@@ -4,14 +4,14 @@
 
 **极简美学 Android 智能桌面时钟 & 极客全栈遥测座舱**
 
-专为闲置旗舰与经典小屏 Android 设备（小米 11 / 小米 6 等）打造的常亮桌面伴侣
+专为闲置旗舰、经典小屏与折叠屏 Android 设备（vivo X Fold3 / 小米 11 / 小米 6 等）打造的常亮桌面伴侣
 
 <p>
-  <a href="https://github.com/tzwdj01/ChronoDesk/releases/tag/v2.0.1"><img src="https://img.shields.io/badge/Release-v2.0.1-2563EB?style=for-the-badge&logo=github" alt="Release v2.0.1" /></a>
+  <a href="https://github.com/tzwdj01/ChronoDesk/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/Release-v2.1.0-2563EB?style=for-the-badge&logo=github" alt="Release v2.1.0" /></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Kotlin-100%25-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin 100%" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/Tests-134%20Passed-16A34A?style=for-the-badge&logo=checkmarx&logoColor=white" alt="134 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/Tests-146%20Passed-16A34A?style=for-the-badge&logo=checkmarx&logoColor=white" alt="146 Unit Tests Passed" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -42,8 +42,8 @@
       默认 <b>日间彩色</b>（纸感浅底 + 品牌原彩图标）、<b>全水墨</b>（严格 <code>R=G=B</code> 黑白灰）与 <b>夜间深色</b>（AMOLED 纯黑护眼）一键循环，轻触显隐控制栏 <b>0 像素位移</b>。
     </td>
     <td width="33%" valign="top">
-      <strong>📐 双屏比例真机调优</strong><br/>
-      针对全面屏高分旗舰（如 <b>小米 11</b>）与经典 16:9 紧凑小屏（如 <b>小米 6</b> <code>640×360dp</code>）分别精调留白、列宽权重与触控热区，久置工位不裁切、不折行。
+      <strong>📐 折叠屏与多屏真机调优</strong><br/>
+      深度适配 <b>vivo X Fold3 内外屏与半折悬停</b>（<code>677×763dp</code> 上下仪表台 + <code>361×846dp</code> 外屏竖/横双态）、<b>小米 11</b> 与 <b>小米 6</b>（<code>640×360dp</code>），无缝折叠不重建、自动避让挖孔。
     </td>
     <td width="33%" valign="top">
       <strong>🔐 零中转硬件级安全</strong><br/>
@@ -56,7 +56,7 @@
 
 ## 📸 视觉画廊 (Showcase)
 
-> 以下画面均来自 **小米 11** 与 **小米 6** 真机实拍截屏；展示所使用的账户名称、资产与位置数据均已替换为脱敏演示数据集。
+> 以下画面均来自 **vivo X Fold3**、**小米 11** 与 **小米 6** 真机实拍截屏；展示所使用的账户名称、资产与位置数据均已替换为脱敏演示数据集。
 
 ### 1. 主视窗三态美学对比 · 轻触零跳变 (Page 0)
 
@@ -96,6 +96,20 @@
 
 ---
 
+### 4. 折叠屏内外屏与半折悬停适配 · vivo X Fold3 实机 (v2.1.0 新增)
+
+基于 `Jetpack WindowManager` 与自研四形态分类引擎（`OUTER_PORTRAIT` / `COMPACT_LANDSCAPE` / `INNER_SQUARE` / `TABLETOP`），支持**内外屏无缝切换不重建**、**水平半折悬停支架态**、全屏挖孔安全区避让与「自动跟随 / 锁定横屏 / 锁定竖屏」方向策略：
+
+| 内屏展开 · 上下分区仪表台 (`677×763dp`) | 外屏竖握 · 单手精炼全览 (`361×846dp`) |
+| :---: | :---: |
+| <img src="docs/images/preview_fold_inner_home.png" width="100%" alt="vivo X Fold3 Inner Home Dashboard" /> | <img src="docs/images/preview_fold_outer_home.png" width="60%" alt="vivo X Fold3 Outer Portrait Home" /> |
+
+| 内屏 · TeslaMate 三行 Bento 座舱 | 内屏 · 长桥资产与 6 周期累计盈亏 |
+| :---: | :---: |
+| <img src="docs/images/preview_fold_inner_tesla.png" width="100%" alt="vivo X Fold3 Inner Tesla Cockpit" /> | <img src="docs/images/preview_fold_inner_longbridge.png" width="100%" alt="vivo X Fold3 Inner Longbridge Portfolio" /> |
+
+---
+
 ## ✨ 五大核心子系统
 
 ### 1. 🕒 拟物机械翻牌时钟与三态视觉系统
@@ -111,15 +125,16 @@
 | **DeepSeek API** | 账户可用余额 (`CNY` / `USD`) | 直连官方余额接口，过滤冗杂充赠明细，多账号双列紧致排列 |
 - 全局支持 **「纯数字看板」** 与 **「进度条看板」** 切换、卡片紧密度调节、右侧分栏比例（`28% - 52%`）以及三平台卡片**任意自定义排序**。
 
-### 3. 📈 长桥证券 (Longbridge OpenAPI) 环球资产与市场温度
-- **首页迷你盈亏胶囊**：在主屏 Tesla 胶囊旁并列对齐显示，仅呈现长桥官方图标与**当日盈亏金额 / 涨跌幅百分比**（红涨绿跌 / 绿涨红跌可切换），支持单点独立手动刷新。
+### 3. 📈 长桥证券 (Longbridge MCP) 环球资产、6 周期累计盈亏与市场温度
+- **首页迷你盈亏胶囊**：在主屏 Tesla 胶囊旁并列对齐显示，支持在设置中选择展示 **当日盈亏及比例** 或 **累计盈亏及比例**，并在胶囊内通过 `当日` / `本月` / `近1月` / `近6月` / `本年` / `近1年` / `全部` 角标明确区分，支持单点独立手动刷新。
+- **6 档累计盈亏周期与精准收益率**：内置 MCP `tools/list` 发现与 `_jq` 服务端明细裁剪，避免大仓位截断；支持 **本月 / 近一月 / 近六月 / 本年 / 近一年 / 全部（默认）** 6 档统计周期一键切换，并同步展示累计盈亏金额与收益率百分比。
 - **全屏资产与指数座舱**：
-  - 汇总净资产、现金余额、证券市值、购买力、累计盈亏与多币种可用现金明细；
+  - 汇总净资产、现金余额、证券市值、购买力、累计盈亏（含收益率）与多币种可用现金明细；
   - 实时行情覆盖 **美股（纳指 / 标普500 / 道指）**、**港股（恒指 / 恒科）**、**A 股（上证 / 沪深300）** 及各市场估值/情绪温度计；
   - 持仓明细支持美股盘前盘后/夜盘标签，一键隐藏金额隐私模式（`••••••`）。
 
 ### 4. 🚗 TeslaMate 零唤醒智驾与能耗座舱
-- **静默只读护电池**：通过 Grafana DataSource Proxy 查询 PostgreSQL 时序表，仅在 App 前台且必要时按自适应频率轮询，绝不向 Tesla 车控服务器发送唤醒请求。
+- **静默只读护电池**：通过 Grafana DataSource Proxy 在 IO 线程异步查询 PostgreSQL 时序表，仅在 App 前台且必要时按自适应频率轮询，绝不向 Tesla 车控服务器发送唤醒请求；默认强制 HTTPS，并在用户显式开启「允许 HTTP」时放行自建内网及公网 HTTP 网关。
 - **车型识别与实车画廊**：自动识别 `Model 3 / Model Y / Model S / Model X` 与原厂车漆代码并渲染多配色高清数字车模，支持录入本地爱车实拍照片与一键切换四轮 TPMS 胎压环绕图（bar）。
 - **行程回溯与高德/国内纠偏定位**：展示最近一次完整行程（起终点围栏/多级地名反解析、时长、距离与百公里电耗 `Wh/km`）、近 7 天里程趋势与月度充放电统计，内置 WGS-84 → GCJ-02 纠偏离线瓦片地图预览。
 
@@ -164,6 +179,7 @@ app/src/main/java/com/chronodesk/app/
 │   ├── security/                           # CredentialStorage (KeyStore AES-256-GCM)、JwtUtils、TokenRedactor
 │   └── utils/                              # LunarCalendarHelper 农历引擎、CoordinateConverter (GCJ-02)、车模与实拍管理
 └── ui/
+    ├── adaptive/                           # ChronoAdaptiveLayout (外屏竖/横、内屏类方、半折悬停四形态分类器)
     ├── clock/                              # ClockScreen、ClockExtensionPage、FlipDigit、WeatherCard、DualAccountQuotaSection、ModelProviderLogos
     ├── longbridge/                         # LongbridgeScreen (指数/温度/盈亏/持仓) & LongbridgeViewModel
     ├── tesla/                              # TeslaScreen (车模/胎压/行程/趋势)、VehicleLocationMapDialog & TeslaViewModel
@@ -178,17 +194,17 @@ app/src/main/java/com/chronodesk/app/
 ## 📦 快速安装与构建
 
 ### 方式一：直接下载预编译安装包 (推荐)
-前往 [**GitHub Releases · v2.0.1**](https://github.com/tzwdj01/ChronoDesk/releases/tag/v2.0.1) 下载：
-- `ChronoDesk-v2.0.1-release.apk` — 正式发布签名版（包名 `com.chronodesk.app`，移除调试钩子、体积更轻量）
-- `ChronoDesk-v2.0.1-debug.apk` — 开发调试版（包名 `com.chronodesk.app.debug`，支持 ADB 调试与视图检查，可与正式版共存）
+前往 [**GitHub Releases · v2.1.0**](https://github.com/tzwdj01/ChronoDesk/releases/tag/v2.1.0) 下载：
+- `ChronoDesk-v2.1.0-release.apk` — 正式发布签名版（包名 `com.chronodesk.app`，移除调试钩子、体积更轻量）
+- `ChronoDesk-v2.1.0-debug.apk` — 开发调试版（包名 `com.chronodesk.app.debug`，支持 ADB 调试与视图检查，可与正式版共存）
 - `SHA256SUMS.txt` — 所有 APK 安装包的 SHA-256 完整性校验摘要
 
 ```bash
 # 通过 ADB 安装正式版
-adb install -r ChronoDesk-v2.0.1-release.apk
+adb install -r ChronoDesk-v2.1.0-release.apk
 
 # 验证签名与完整性
-apksigner verify --print-certs ChronoDesk-v2.0.1-release.apk
+apksigner verify --print-certs ChronoDesk-v2.1.0-release.apk
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
@@ -196,7 +212,7 @@ shasum -a 256 -c SHA256SUMS.txt
 环境要求：**OpenJDK 17 LTS** · **Android SDK 34** · **Gradle 8.7**
 
 ```bash
-# 1. 运行全量 134 项单元测试与 Android Lint 静态分析
+# 1. 运行全量 146 项单元测试与 Android Lint 静态分析
 ./gradlew testDebugUnitTest lintDebug
 
 # 2. 构建 Debug APK

@@ -51,12 +51,23 @@ class TeslaSettingsSecurityTest {
     }
 
     @Test
-    fun testRejectPublicIpHttpEvenWhenEnabled() {
-        listOf("8.8.8.8", "1.1.1.1", "114.114.114.114", "100.128.0.1", "198.20.0.1").forEach { publicIp ->
-            val ex = assertThrows(IllegalArgumentException::class.java) {
-                client.sanitizeAndValidateUrl("http://$publicIp:3000", allowHttp = true)
+    fun testAllowCustomSelfHostedHttpWhenExplicitlyEnabled() {
+        listOf("8.8.8.8", "203.0.113.10", "grafana.selfhosted.example").forEach { host ->
+            assertThrows(IllegalArgumentException::class.java) {
+                client.sanitizeAndValidateUrl("http://$host/grafana", allowHttp = false)
             }
-            assertTrue("应拦截公网 IP 访问", ex.message?.contains("禁止连接公网地址") == true)
+            val sanitized = client.sanitizeAndValidateUrl("http://$host/grafana", allowHttp = true)
+            assertEquals("http://$host/grafana/", sanitized)
+        }
+    }
+
+    @Test
+    fun testIsPrivateAddressClassification() {
+        listOf("10.0.0.1", "172.16.0.1", "192.168.1.1", "127.0.0.1", "100.64.0.1", "198.18.0.141").forEach { ip ->
+            assertTrue("$ip 应识别为内网/虚拟私有地址", isPrivateAddress(InetAddress.getByName(ip)))
+        }
+        listOf("8.8.8.8", "1.1.1.1", "203.0.113.10").forEach { ip ->
+            assertFalse("$ip 应识别为公网地址", isPrivateAddress(InetAddress.getByName(ip)))
         }
     }
 
